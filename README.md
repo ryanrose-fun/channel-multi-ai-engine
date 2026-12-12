@@ -51,3 +51,8 @@ See the notices for [dashboard fonts](dashboard/fonts/LICENSES.txt),
 [checkout](dashboard/revolut-checkout.LICENSE),
 [site fonts](cloudflare-public/stages/vendor/google-fonts/LICENSES.txt)
 and [provider logos](cloudflare-public/model-logos/LICENSE.txt).
+
+## Licence
+
+Channel is available under the [Apache License 2.0](LICENSE).
+Bundled third-party components retain their respective licences.
