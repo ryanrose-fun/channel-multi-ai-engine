@@ -1,0 +1,257 @@
+# Channel developer documentation
+
+> Channel is a prepaid gateway for text and image requests. Use https://app.example.com/v1 as the API base URL. Send a Channel client key to that origin for chat and client statements.
+
+## Start here
+
+- [Full developer reference](https://example.com/docs/llms-full.txt) includes the developer guides and seven quickstart code examples.
+
+- [Quickstart](https://example.com/docs/quickstart): Set up a client key and run a first request. Examples cover TypeScript SDK, TypeScript fetch, Python, cURL, Go, Rust and C++.
+- [Developer overview](https://example.com/docs/overview): Workspace billing, the top-up fee, compatibility and input limits.
+- [API reference](https://example.com/docs/api-reference): Request and response fields, system instructions, output limits, clients, checkout, usage and statements.
+
+## Runnable examples
+
+- [Verify a purchase order and client charge with Node.js](https://example.com/docs/examples/check-agency-document.mjs). Set CHANNEL_API_KEY and run node check-agency-document.mjs. Each run submits one billable synthetic document request and checks the result against its receipt and monthly statement.
+
+- [Read a structured response in Python](https://example.com/docs/examples/read-structured-response.py). Pipe a saved Responses API envelope into this script to extract its JSON answer. An incomplete answer produces a non-zero exit code even if the partial text parses as JSON.
+
+- [TypeScript SDK](https://example.com/docs/quickstart?lang=TypeScript%20SDK#request)
+- [TypeScript (fetch)](https://example.com/docs/quickstart?lang=TypeScript%20%28fetch%29#request)
+- [Python](https://example.com/docs/quickstart?lang=Python#request)
+- [cURL](https://example.com/docs/quickstart?lang=cURL#request)
+- [Go](https://example.com/docs/quickstart?lang=Go#request)
+- [Rust](https://example.com/docs/quickstart?lang=Rust#request)
+- [C++](https://example.com/docs/quickstart?lang=C%2B%2B#request)
+
+## Integration guides
+
+- [Label usage by application](https://example.com/docs/overview#app-attribution) shows how request titles appear on a client statement.
+
+- [Choose Chat Completions or Responses](https://example.com/docs/overview#choose-endpoint) compares request bodies, output handling, client functions and routing previews.
+- [Responses API](https://example.com/docs/api-reference#text-responses) covers text input, replayable message history and function results.
+- [Structured Responses](https://example.com/docs/api-reference#responses-json) explains the JSON Schema request format.
+- [Preview a Responses request](https://example.com/docs/api-reference#responses-preview) lists eligible routes and the maximum hold before inference.
+
+- [Two-turn stock lookup](https://example.com/docs/agents#stock-example) walks through a client function and the separate receipt for each inference turn. [Download the runnable Node.js example](https://example.com/docs/stock-lookup.mjs).
+- [Tool fallback and settlement](https://example.com/docs/routing#tool-fallback) traces a declined first provider and a successful second provider to one statement entry.
+
+- [Models and routing](https://example.com/docs/routing): Pin a model or authorise ordered fallbacks. Restrict or exclude providers and inspect the actual attempts.
+- [Client libraries](https://example.com/docs/client-sdks): Integrate the HTTP API from an application.
+- [Agents and tools](https://example.com/docs/agents): Application-controlled lookups and the boundaries of native tool support.
+- [Cookbook](https://example.com/docs/cookbook): Worked integration workflows.
+- [Backend foundations](https://example.com/docs/backend-foundations): Rust preview status for model discovery, workspace lifecycle, key management, external users, PKCE key exchange and SCIM user records, plus file, private-endpoint, execution-record and ranking route limits.
+
+## Requests and model selection
+
+- [Stream a text reply](https://example.com/docs/api-reference#streaming-chat): chat events, disconnections and the final receipt.
+- [Send and compare inline images](https://example.com/docs/api-reference#media-input)
+- [Send images through Responses](https://example.com/docs/api-reference#responses-image)
+- [Control sampling with top_p](https://example.com/docs/api-reference#top-p)
+- [Restrict automatic selection to approved models](https://example.com/docs/routing#auto-model-pool)
+- [Inspect routing decisions and receipt metadata](https://example.com/docs/routing#inspect-decision)
+- [Stream with a fallback model](https://example.com/docs/routing#stream-fallback)
+- [Count models matching capability filters](https://example.com/docs/api-reference#model-count)
+
+## Routing workflows
+
+- [Choose a model automatically](https://example.com/docs/routing#auto-router): Send channel/auto with provider restrictions and a price ceiling. Preview the ordered candidates before inference.
+
+- [Preview a route](https://example.com/docs/api-reference#routing-preview): Inspect eligible providers, the maximum credit hold and retained message positions before paying for inference.
+- [Apply provider price ceilings](https://example.com/docs/routing#price-ceilings): Set maximum prompt, cached-input and completion prices in USD per million tokens.
+- [Require supported parameters](https://example.com/docs/routing#required-parameters): Limit fallback candidates to routes that can honour the requested options.
+- [Enforce workspace provider rules](https://example.com/docs/api-reference#provider-guardrail): Restrict which providers a client can use across requests.
+- [Find models by output format](https://example.com/docs/api-reference#model-response-formats): Discover routes for ordinary text, JSON objects and strict JSON Schema.
+- [Inspect a model endpoint](https://example.com/docs/api-reference#model-endpoints): Check accepted parameters, pricing and enforced gateway limits.
+
+## Receipts and statements
+
+- [Look up a generation](https://example.com/docs/api-reference#generation): Retrieve provider attempts, billing status and historical exchange rates by request or completion ID.
+- [Reconcile an answer](https://example.com/docs/cookbook#section-0): Use the settlement month to match a completion to the GBP charge and its USD and EUR amounts.
+- [Export a monthly statement](https://example.com/docs/api-reference#statement-csv): Download client-scoped CSV records with completion IDs and exchange-rate evidence.
+
+## Machine-readable endpoints
+
+- [Models supporting client tools](https://app.example.com/v1/models?supported_parameters=tools) lists configured routes that accept function definitions.
+
+- [Connected models](https://app.example.com/v1/models): Public JSON list of configured inference IDs. Provider availability can change.
+- [Discovery catalogue](https://example.com/api/models): Public JSON metadata for the broader catalogue. To submit inference, choose an ID from the connected models endpoint.
+- [Connected providers](https://app.example.com/v1/providers): Routing slugs, display names and configured model IDs.
+- [Automatic routers](https://app.example.com/v1/routers): Router IDs, default strategies and configured candidate models.
+
+## Additional guide sections
+
+### quickstart
+
+- [Choose an OpenRouter-style integration](https://example.com/docs/quickstart#openrouter-quickstart-coverage)
+- [Get a client key](https://example.com/docs/quickstart#access)
+- [Send your first request](https://example.com/docs/quickstart#request)
+- [Choose a model](https://example.com/docs/quickstart#models)
+- [Read the client statement](https://example.com/docs/quickstart#billing)
+- [Handle errors](https://example.com/docs/quickstart#errors)
+- [After your first request](https://example.com/docs/quickstart#after-your-first-request)
+- [Building with a coding assistant](https://example.com/docs/quickstart#building-with-a-coding-assistant)
+- [Connect an existing OpenAI client](https://example.com/docs/quickstart#migrate-openai-client)
+- [Send a text request with the Responses API](https://example.com/docs/quickstart#first-responses-request)
+- [Send a Claude Messages request from PowerShell](https://example.com/docs/quickstart#first-claude-message)
+- [Read or export a client statement](https://example.com/docs/quickstart#client-statement-format)
+
+### overview
+
+- [Channel’s principles](https://example.com/docs/overview#principles)
+- [Make your first request](https://example.com/docs/overview#start)
+- [Migrate an OpenRouter application](https://example.com/docs/overview#migrate-openrouter)
+- [Check endpoint compatibility before migrating](https://example.com/docs/overview#migration-coverage)
+- [Moving a chat integration to Channel](https://example.com/docs/overview#compat)
+- [Choose a model and input type](https://example.com/docs/overview#models)
+- [Control where the question goes](https://example.com/docs/overview#fallback)
+- [Billing FAQ](https://example.com/docs/overview#faq)
+- [What happens to a long prompt?](https://example.com/docs/overview#transforms)
+- [Workspace and request compatibility](https://example.com/docs/overview#workspace-features)
+- [Check endpoint coverage before migrating an application](https://example.com/docs/overview#endpoint-coverage)
+
+### api-reference
+
+- [POST /chat/completions](https://example.com/docs/api-reference#section-0)
+- [GET /statement](https://example.com/docs/api-reference#section-1)
+- [GET /activity](https://example.com/docs/api-reference#section-2)
+- [GET and POST /clients](https://example.com/docs/api-reference#section-3)
+- [POST and GET /checkout](https://example.com/docs/api-reference#section-4)
+- [GET https://example.com/api/models](https://example.com/docs/api-reference#section-5)
+- [Application instructions](https://example.com/docs/api-reference#developer-message)
+- [Send text as content parts](https://example.com/docs/api-reference#text-content-parts)
+- [GET /v1/models](https://example.com/docs/api-reference#connected-models)
+- [System instructions](https://example.com/docs/api-reference#system-message)
+- [Read the serving provider and token usage](https://example.com/docs/api-reference#completion-usage)
+- [Inspect why a reply ended](https://example.com/docs/api-reference#finish-reasons)
+- [Stream a Responses result](https://example.com/docs/api-reference#responses-streaming)
+- [Handle an incomplete Responses result](https://example.com/docs/api-reference#incomplete-responses)
+- [Limit the response length](https://example.com/docs/api-reference#output-limit)
+- [Configure automatic top-ups](https://example.com/docs/api-reference#automatic-funding)
+- [Restrict bearer keys by IP address](https://example.com/docs/api-reference#workspace-ip-access)
+- [Submit and retrieve support tickets](https://example.com/docs/api-reference#support-tickets)
+- [Inspect workspace request logs](https://example.com/docs/api-reference#request-logs)
+- [Reconcile workspace card top-ups](https://example.com/docs/api-reference#topup-transactions)
+- [GET /v1/credits](https://example.com/docs/api-reference#credits)
+- [Filter connected models](https://example.com/docs/api-reference#model-filters)
+- [Compare model prices](https://example.com/docs/api-reference#model-prices)
+- [Extract typed JSON](https://example.com/docs/api-reference#typed-extractions)
+- [Configure a broadcast destination](https://example.com/docs/api-reference#broadcast-destinations)
+- [Submit and cancel a batch](https://example.com/docs/api-reference#batch-jobs)
+- [Exchange a workspace PKCE code for a client key](https://example.com/docs/api-reference#delegated-keys)
+- [Create, list and revoke client keys](https://example.com/docs/api-reference#key-management)
+- [Manage workspace external users](https://example.com/docs/api-reference#external-users)
+- [Troubleshoot a request](https://example.com/docs/api-reference#errors)
+- [Check the current bearer key](https://example.com/docs/api-reference#current-key)
+- [Request a JSON object](https://example.com/docs/api-reference#json-object)
+- [Require a JSON Schema](https://example.com/docs/api-reference#structured-outputs)
+- [GET /v1/routers](https://example.com/docs/api-reference#routers)
+- [GET /v1/providers](https://example.com/docs/api-reference#connected-providers)
+- [Restrict one client key to providers](https://example.com/docs/api-reference#key-provider-guardrails)
+- [Reuse workspace routing presets](https://example.com/docs/api-reference#presets)
+- [Look up a model by ID](https://example.com/docs/api-reference#model-id-lookup)
+- [Control response variation](https://example.com/docs/api-reference#temperature)
+- [Check credit before a batch](https://example.com/docs/api-reference#credit-snapshot)
+- [Stop at a delimiter](https://example.com/docs/api-reference#stop-sequences)
+- [Return several function results in one turn](https://example.com/docs/api-reference#parallel-tools)
+- [Populate a workspace model picker](https://example.com/docs/api-reference#workspace-models)
+- [Fit a long conversation into a Responses request](https://example.com/docs/api-reference#responses-compression)
+- [Preview an embedding batch](https://example.com/docs/api-reference#preview-an-embedding-batch)
+- [Send a text request with the Messages API](https://example.com/docs/api-reference#messages-api)
+- [Search the chat model catalogue](https://example.com/docs/api-reference#search-models)
+- [Create text embeddings](https://example.com/docs/api-reference#embeddings)
+- [Find Responses models with an output limit](https://example.com/docs/api-reference#discover-responses-output-limit)
+- [Combine opening instructions in Responses](https://example.com/docs/api-reference#responses-opening-instructions)
+- [Read reasoning token usage in Responses](https://example.com/docs/api-reference#read-responses-reasoning-usage)
+- [Find chat routes by input size](https://example.com/docs/api-reference#filter-by-chat-input-size)
+- [Validate Messages history fields](https://example.com/docs/api-reference#validate-messages-tool-fields)
+- [Report a failed tool through Messages](https://example.com/docs/api-reference#messages-tool-errors)
+- [Require a processing region for embeddings](https://example.com/docs/api-reference#embedding-region-policy)
+- [List keys and update their expiry](https://example.com/docs/api-reference#client-key-pagination)
+
+### routing
+
+- [Choose a route](https://example.com/docs/routing#section-0)
+- [Selection and fallbacks](https://example.com/docs/routing#section-1)
+- [Catalogue, variants and modalities](https://example.com/docs/routing#section-2)
+- [Deployment and privacy](https://example.com/docs/routing#section-3)
+- [Check the free model pool](https://example.com/docs/routing#free-router)
+- [Who selects the model?](https://example.com/docs/routing#model-routing)
+- [Require zero data retention](https://example.com/docs/routing#zero-retention)
+- [Compress chat history around an image](https://example.com/docs/routing#compress-chat-history-around-an-image)
+- [Preview a long Claude Messages conversation](https://example.com/docs/routing#preview-a-long-claude-messages-conversation)
+- [Keep function calls with their results](https://example.com/docs/routing#keep-function-calls-with-their-results)
+- [Budget for a compressed conversation](https://example.com/docs/routing#budget-long-chat)
+- [Interpret price ordering for a long document](https://example.com/docs/routing#interpret-price-ordering-for-a-long-document)
+- [Limit fixed provider fees](https://example.com/docs/routing#limit-fixed-provider-fees)
+- [Restrict provider data collection](https://example.com/docs/routing#restrict-provider-data-collection)
+- [Keep a primary model or choose the cheapest candidate](https://example.com/docs/routing#price-partition)
+- [How price sorting relates to your bill](https://example.com/docs/routing#price-ranking-billing)
+- [Prefer a provider and control fallback](https://example.com/docs/routing#preferred-provider-fallback)
+- [Diagnose a Claude routing failure](https://example.com/docs/routing#claude-account-errors)
+- [Require permission for text distillation](https://example.com/docs/routing#distillation-policy)
+- [Filter routes by numerical precision](https://example.com/docs/routing#quantizations)
+- [Preview a low-cost route](https://example.com/docs/routing#low-cost-routing-preview)
+
+### client-sdks
+
+- [TypeScript SDK](https://example.com/docs/client-sdks#typescript-sdk)
+- [TypeScript fetch](https://example.com/docs/client-sdks#typescript-fetch)
+- [cURL](https://example.com/docs/client-sdks#curl)
+- [Go](https://example.com/docs/client-sdks#go)
+- [Rust](https://example.com/docs/client-sdks#section-0)
+- [Python](https://example.com/docs/client-sdks#section-1)
+- [C++](https://example.com/docs/client-sdks#section-2)
+- [Runnable source examples](https://example.com/docs/client-sdks#verified-example-files)
+- [OpenAI compatibility](https://example.com/docs/client-sdks#section-3)
+- [Read a Claude stream in Python](https://example.com/docs/client-sdks#python-claude-stream)
+- [Embed two documents with Python](https://example.com/docs/client-sdks#python-embedding-batch)
+
+### agents
+
+- [Application-controlled workflow](https://example.com/docs/agents#section-0)
+- [Compatibility boundaries](https://example.com/docs/agents#section-1)
+- [Handling an uncertain outcome](https://example.com/docs/agents#section-2)
+- [Client tools and read-only lookups](https://example.com/docs/agents#client-tools)
+- [Server tools and execution](https://example.com/docs/agents#server-tools)
+- [Plugins and migration behaviour](https://example.com/docs/agents#plugins)
+- [Recover an incomplete parallel tool turn](https://example.com/docs/agents#recover-an-incomplete-parallel-tool-turn)
+- [Choose a provider for a tool conversation](https://example.com/docs/agents#choose-a-provider-for-a-tool-conversation)
+- [When to execute a streamed function call](https://example.com/docs/agents#streamed-tool-arguments)
+- [Handle a missing stock record](https://example.com/docs/agents#handle-a-missing-tool-record)
+
+### cookbook
+
+- [Convert amounts for display](https://example.com/docs/cookbook#section-1)
+- [Allocate monthly client costs](https://example.com/docs/cookbook#section-2)
+- [Diagnose a rejected integration](https://example.com/docs/cookbook#section-3)
+- [Extract a count with a fallback](https://example.com/docs/cookbook#schema-fallback)
+- [Reconcile a streamed chat response](https://example.com/docs/cookbook#stream-receipt)
+- [Look up an interrupted request](https://example.com/docs/cookbook#pending-receipt)
+- [Choose a model for invoice extraction](https://example.com/docs/cookbook#discover-extraction-model)
+- [Find a Messages model with stop sequences](https://example.com/docs/cookbook#find-a-messages-model-with-stop-sequences)
+- [Detect an unfinished answer](https://example.com/docs/cookbook#detect-an-unfinished-answer)
+- [Find a request after the connection drops before headers arrive](https://example.com/docs/cookbook#lost-request-id)
+- [Read the receipt for a blocked Gemini prompt](https://example.com/docs/cookbook#read-the-receipt-for-a-blocked-gemini-prompt)
+- [Find text and embedding models in one call](https://example.com/docs/cookbook#discover-output-modalities)
+- [Return two tool results to Responses](https://example.com/docs/cookbook#return-parallel-tool-results)
+- [Trace a fallback in a client statement CSV](https://example.com/docs/cookbook#audit-fallback-csv)
+- [Ask Channel to read the clock](https://example.com/docs/cookbook#hosted-datetime)
+- [Read the clock through the Responses API](https://example.com/docs/cookbook#responses-hosted-clock)
+- [Read the clock through Anthropic Messages](https://example.com/docs/cookbook#messages-hosted-clock)
+- [Answer a question about the current time](https://example.com/docs/cookbook#supply-current-time)
+
+### backend-foundations
+
+- [Implementation status](https://example.com/docs/backend-foundations#status)
+- [Rust workspace lifecycle preview](https://example.com/docs/backend-foundations#workspace-lifecycle)
+- [External user records](https://example.com/docs/backend-foundations#external-users)
+- [Rust key-management preview](https://example.com/docs/backend-foundations#rust-keys)
+- [SCIM user records](https://example.com/docs/backend-foundations#scim)
+- [Delegated PKCE key exchange](https://example.com/docs/backend-foundations#delegated-keys)
+- [Workspace text files](https://example.com/docs/backend-foundations#files)
+- [Private endpoint records](https://example.com/docs/backend-foundations#private-endpoints)
+- [Execution records and artifacts](https://example.com/docs/backend-foundations#execution)
+- [Public weekly model rankings](https://example.com/docs/backend-foundations#rankings)
+- [OpenAPI coverage](https://example.com/docs/backend-foundations#openapi)
+- [Remaining integrations](https://example.com/docs/backend-foundations#limits)

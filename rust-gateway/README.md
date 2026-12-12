@@ -1,0 +1,71 @@
+# Channel Rust gateway preview
+
+This is the Rust/Cloudflare Workers migration workspace. It is a local preview,
+not the production gateway. The D1 binding in `wrangler.toml` is for local
+development only; production bindings and secrets are not configured here.
+
+## Current route coverage
+
+| Route | Current behaviour | Evidence |
+|---|---|---|
+| `POST /auth/signup`, `/auth/login`, `/auth/logout` | Creates accounts and signs in with the existing PBKDF2-SHA256 password-verifier format via Worker Web Crypto; sessions use the existing seven-day `__Host-channel` Secure/HttpOnly/SameSite=Lax cookie. Signup and login use a D1-backed 10-attempt/minute fixed window keyed by a SHA-256 digest of the Cloudflare edge IP. | Rust password-hash test vector, credential validation tests, and SQLite rate-limit migration smoke test. Worker HTTP and frozen auth acceptance still required. |
+| `GET /v1/tools` | Lists the deterministic hosted datetime tool | Rust unit test |
+| `GET /v1/tools/datetime` | Returns the same tool definition | Rust unit test |
+| `GET /v1/openapi.json` | Returns an OpenAPI 3.1 preview contract for 27 documented Rust preview paths, including membership and invitation routes; omits unimplemented route families; `POST` returns 405 | Rust unit check covers the updated contract; the last local Wrangler check covered the earlier 22-path document; full S1 fixture and breaking-change validation still required |
+| `GET /v1/models`, `/v1/providers`, `/v1/models/count` | Returns empty model/provider lists and count zero because the Rust preview has no provider adapter; unknown model IDs return 404 | Local Wrangler HTTP checks; this is truthful fail-closed discovery, not a complete R1 pass |
+| `GET /v1/models/user`, `/v1/providers/user` | Requires a valid active Channel key, then returns the same empty lists | Local Wrangler HTTP checks; the Rust catalogue has no callable models |
+| `POST /v1/chat/completions` | Disabled by default; when `CHANNEL_FIXTURE_MODE=enabled`, serves only `channel/test-fixture`, authenticates an active client key, holds and settles a deterministic 1 micro-GBP, and returns a synthetic response | Local Wrangler HTTP/D1 race check passed; frozen Rust package acceptance still required |
+| `GET /v1/key` | Validates bearer-key shape, hashes the key, checks D1 ownership and expiry, applies workspace IP allowlists, updates `last_seen`, and returns the existing key-scope shape | Focused local HTTP checks; full frozen K2 acceptance still required |
+| `GET /v1/keys` | Lists client keys and their cap/expiry/disabled metadata for an active workspace management key; rejects disabled management keys with 401 and `Cache-Control: no-store`; validates a single safe offset | Focused local HTTP checks; full frozen K2 acceptance still required |
+| `POST /v1/keys` | Creates a client key for an existing workspace client, stores an optional lifetime cap (omitted/null means uncapped), accepts either `days` or canonical future UTC `expires_at`, and returns the secret once | Focused local HTTP checks; full frozen K1/K2 acceptance still required |
+| `GET /v1/keys/{id}` | Reads a workspace-owned client key including `limit_micro_gbp` | Focused local HTTP checks; full frozen K1/K2 acceptance still required |
+| `POST /v1/checkout` | Checks workspace access, applies the existing £20–£1,000 amount validation and sandbox safety checks; returns 503 because the Rust Worker has no Revolut adapter and does not create an order | Unit checks only; full B1 HTTP/payment acceptance still required |
+| `GET /v1/checkout?order={id}` | Looks up an order within the active workspace; returns 503 for a known order because remote status cannot be verified without the Revolut adapter | Unit checks only; full B1 HTTP/payment acceptance still required |
+| `/v1/account/workspaces`, `/v1/account/workspaces/{id}` | Session-cookie-only list/detail/create/rename/select/reset; joined members see only assigned workspaces with their role; summaries include key count and settled spend; default workspace is fixed; duplicate names return 409 | Workspace lifecycle previously passed local Wrangler checks; member access currently has Rust unit and SQLite migration checks, not Worker HTTP verification |
+| `/v1/account/workspaces/{id}/members`, `/members/{member_agency}`, `/invitations`, `/v1/account/invitations` and `/invitations/{token}/accept` | Account-session-only member list, owner/admin role update and removal, and invitation issue/list/accept. Invitations expire after seven days, bind to the normalized account email, and use a single-use token. Roles are admin/member/billing. This preview returns the token for manual delivery and sends no email. Removing a member clears their workspace selection. | Rust unit and SQLite migration smoke checks; Worker HTTP and frozen W1 acceptance still required |
+| `/v1/account/workspaces/{id}/budget` | Session-cookie-only GET/PATCH. A per-workspace cap is stored in GBP millionths for a UTC calendar month; `null` clears it. The reservation trigger checks settled actuals in the current month and all outstanding holds (including prior-month holds), plus the candidate hold, before dispatch. GET reports cap, used, held, remaining and month, or `budget:null`. Members may read; owners/admins/billing may change it. | Rust validation/unit checks and SQLite migration smoke test; local Wrangler HTTP and frozen W1 acceptance still required |
+| `/v1/workspace/external-users` | Workspace management-key or authenticated account-session list/create/read/rename/delete backed by migration 0020; validates IDs/names, maps duplicate workspace IDs to 409, and scopes every record operation by agency | Local Wrangler HTTP checks plus Rust unit tests; frozen W1 HTTP acceptance remains required |
+| `POST /v1/auth/keys` and `/v1/auth/keys/exchange` | Workspace-management-key S256 PKCE code issue and one-time exchange to a client key; five-minute expiry, exact redirect match, RFC 7636 verifier validation and `Cache-Control: no-store` | Local Wrangler HTTP checks covered wrong verifier, key scope, replay denial and eight-way replay race; frozen Rust A1 acceptance remains required |
+| `/scim/v2/Users` | Workspace-management-key SCIM User list/create/read/active PATCH/delete; workspace-scoped, duplicate username 409 | Local Wrangler HTTP checks covered create/read, isolation, duplicate, status change and delete; frozen Rust A2 acceptance remains required |
+
+W1 is partial: Rust has workspace creation/switching, workspace-scoped external-user
+CRUD, monthly budget enforcement, and member lifecycle through email-bound,
+single-use invitations and role-aware removal. Role gates are owner/admin for
+membership and external-user writes, owner/admin/billing for budgets and
+checkout, and read-only for ordinary members. The budget and membership SQLite
+migration smoke tests are not Worker HTTP evidence. Passing unit or migration
+checks does not mark W1 complete; the unchanged `accept-W1.mjs` still needs to
+pass against the Rust Worker at the HTTP/D1 boundary.
+
+A1 and A2 are also partial. The Rust PKCE and SCIM routes passed focused local
+HTTP checks, but no frozen Rust acceptance is claimed. PKCE does not implement
+general OAuth grants, signing keys or workload identity. SCIM records do not
+provision members, connect SSO or map groups to roles.
+
+The key creation route uses a cryptographically random secret. Migration 0017's D1 trigger enforces caps before the existing wallet hold trigger moves funds. A fixture-only HTTP inference route exercises these hooks but makes no provider call; it is disabled unless `CHANNEL_FIXTURE_MODE=enabled` and only accepts `channel/test-fixture`. No real Rust provider adapter is implemented. Key creation accepts `client`, `limit_micro_gbp`, and either `days` or canonical future UTC `expires_at` (not both). `PATCH /v1/keys/{id}` accepts relative `days` or an absolute canonical future UTC `expires_at` within 365 days; `expires_at:null` clears expiry, and supplying both expiry fields returns 400. `POST` updates continue to accept `days`; expiry can also be changed with a boolean `disabled`. Disabled keys are rejected during Rust key introspection. Focused local HTTP checks verified absolute save/read-back, clearing, invalid/conflicting values, relative expiry and disable-only behavior. K1/K2 are not yet production/end-to-end package passes.
+
+Other Channel routes are not ported in this preview. The checkout route is
+intentionally fail-closed: it never returns a made-up checkout URL or records
+payment credit without a verified merchant result. A route must pass the
+existing frozen acceptance scenario at the HTTP boundary before it is considered
+migrated. Passing Rust unit tests alone does not count as a backlog package pass.
+
+## Checks
+
+Run these from this directory:
+
+```powershell
+cargo fmt --check
+cargo test --offline
+cargo check --target wasm32-unknown-unknown --offline
+```
+
+For a local Worker session, install `worker-build` and Wrangler, then use:
+
+```powershell
+wrangler dev --local --config wrangler.toml
+```
+
+Wrangler uses the local D1 binding and the repository migrations. Do not use
+`wrangler deploy` from this preview configuration. Production requires a
+separate reviewed deployment configuration and independent release approval.

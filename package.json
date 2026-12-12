@@ -1,0 +1,11 @@
+{
+  "name": "channel-ledger",
+  "private": true,
+  "scripts": {
+    "bench": "node bench.mjs",
+    "docs:build": "node build-docs-text.mjs && node build-docs-index.mjs"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261019.2-beta"
+  }
+}

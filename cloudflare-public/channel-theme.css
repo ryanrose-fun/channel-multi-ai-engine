@@ -1,0 +1,32 @@
+:root {
+  color-scheme: dark;
+  --midnight: #090909;
+  --surface: #171717;
+  --edge: #383838;
+  --ink: #f2f6ff;
+  --muted: #bacadd;
+  --cyan: #02eff1;
+  --green: #42f518;
+  --gold: #ffca09;
+  --red: #ff2446;
+}
+:is(#community-dialog,#hosting-dialog){position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(540px,calc(100vw - 32px));max-height:90dvh;padding:0;border:1px solid #454545;border-radius:18px;background:#181818;color:#f2f6ff;overflow:auto;box-shadow:0 24px 90px #0009}
+:is(#community-dialog,#hosting-dialog)::backdrop{background:rgb(9 9 9 / .76)}
+:is(#community-dialog,#hosting-dialog) img{display:block;width:100%;height:auto}
+:is(#community-dialog,#hosting-dialog) section{padding:24px clamp(18px,5vw,32px) 28px;border-image:linear-gradient(90deg,#00eff1 25%,#43ff00 25% 50%,#ffca00 50% 75%,#ff243f 75%) 1;border-top:3px solid}
+:is(#community-dialog,#hosting-dialog) h2{font-size:clamp(25px,5vw,36px);line-height:1.15;margin:0 0 8px}
+:is(#community-dialog,#hosting-dialog) p{margin:0;font-size:16px;line-height:1.5;color:#bdcadd}
+:is(#community-dialog,#hosting-dialog) form{position:absolute;top:12px;right:12px;margin:0;padding:0}
+:is(#community-dialog,#hosting-dialog) button{display:grid;place-items:center;width:48px;height:48px;background:#181818;color:white;border:1px solid #7584a1;border-radius:50%;font:24px/1 sans-serif;cursor:pointer}
+:is(#community-dialog,#hosting-dialog) button:focus-visible{outline:2px solid white;outline-offset:2px}
+@media(min-resolution:2.33dppx){:is(#community-dialog,#hosting-dialog){max-width:418px}}
+@media(min-resolution:3.01dppx){:is(#community-dialog,#hosting-dialog){max-width:314px}}
+@media(max-height:500px) and (orientation:landscape){:is(#community-dialog,#hosting-dialog) img{height:min(43dvh,220px);object-fit:contain;background:#434dea}:is(#community-dialog,#hosting-dialog) section{padding:12px 20px}}
+#hosting-dialog{background:#101010}
+
+
+#hosting-dialog h2{font:400 clamp(26px,5vw,34px)/1.15 Inter,system-ui,sans-serif;letter-spacing:-.045em}
+#hosting-dialog p{color:#b8b8bc}
+#hosting-dialog .hosting-art{overflow:hidden;background:black}
+#hosting-dialog .hosting-art img{transform:scale(1.36);background:black}
+@media(max-width:480px){#hosting-dialog .hosting-art img{transform:scale(1.24)}}

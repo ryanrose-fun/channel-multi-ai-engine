@@ -1,0 +1,55 @@
+# Local model sessions, imported customer/provider evidence and credentials.
+.channel-local/
+OPEN_SOURCE_RELEASE.md
+openrouter-documentation-index.csv
+.dev.vars.*
+.wrangler/
+.dev.vars
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+private-evidence/
+
+# Build products and local state.
+node_modules/
+target/
+dist/
+build/worker/
+.DS_Store
+Thumbs.db
+*.log
+
+# Account-specific or personal evidence: never include in a public source release.
+openai-hosted-pilot.json
+openai-pilot-statement.json
+channel-history-coverage.csv
+channel-provider-accounts.csv
+OWEN-TASK.md
+OWEN-PROGRESS.md
+CHANNEL-QWEN-BACKLOG.md
+channel-qwen-reference-index.json
+qwen-case-*.mjs
+channel-local.ps1
+bench-hosted.mjs
+hosting-*.png
+pricing-*.png
+concepts/
+brand/
+rust-gateway/build/
+
+# Promotional assets retained locally but outside the engine release.
+cloudflare-public/case-study-report.html
+cloudflare-public/channel-community.png
+cloudflare-public/discord-community.png
+cloudflare-public/filament-*.png
+cloudflare-public/filament-*.css
+cloudflare-public/globe-concept.png
+cloudflare-public/hosting-*.png
+cloudflare-public/hosting-stack.png
+cloudflare-public/still.png
+cloudflare-public/carousel/

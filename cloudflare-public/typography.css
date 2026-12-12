@@ -1,0 +1,8 @@
+body,button,input,select,textarea{font-family:Inter,system-ui,sans-serif}
+html body :is(.brand,.auth-brand,.side-brand,.wordmark,.home-link b),html body #nav .side-brand{
+  display:inline-flex;align-items:center;gap:8px;white-space:nowrap;
+  font:500 22px/1.5 Inter,system-ui,sans-serif;letter-spacing:-.04em;color:#f2f6ff;text-decoration:none
+}
+html body :is(.brand,.auth-brand,.side-brand,.wordmark,.home-link b) .mark,html body #nav .side-brand .mark{
+  width:34px;height:auto;flex:none;display:block
+}

@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS support_tickets (
+ id TEXT PRIMARY KEY, agency TEXT NOT NULL REFERENCES wallets(agency),
+ message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

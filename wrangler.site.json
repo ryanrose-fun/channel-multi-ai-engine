@@ -1,0 +1,9 @@
+{
+  "name": "open-model-catalogue",
+  "main": "models-worker.mjs",
+  "compatibility_date": "2025-09-01",
+  "triggers": {"crons":["15 3 * * *"]},
+  "assets": {"directory":"./cloudflare-public","binding":"ASSETS"},
+  "d1_databases": [{"binding":"DB","database_name":"open-gateway","database_id":"replace-with-your-d1-database-id"}]
+}
+

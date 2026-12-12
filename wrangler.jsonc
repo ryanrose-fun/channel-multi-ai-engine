@@ -1,0 +1,9 @@
+{
+  "name": "open-multi-model-gateway",
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "open-gateway-local",
+    "database_id": "replace-with-your-d1-database-id",
+    "migrations_dir": "migrations"
+  }]
+}

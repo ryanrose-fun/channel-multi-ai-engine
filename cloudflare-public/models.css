@@ -1,0 +1,25 @@
+.browser{display:grid;grid-template-columns:clamp(190px,14vw,265px) minmax(0,1fr);padding-top:58px;min-height:100vh;background:#101010;color:var(--ink)}
+.filters{padding:24px 18px;border-right:1px solid var(--edge);background:#121212}.filters summary{cursor:pointer;font-weight:600}.filters fieldset{margin:20px 0;padding:16px 0;border:0;border-top:1px solid var(--edge)}.filters legend{color:var(--ink);font-weight:600}.filters label{display:flex;gap:10px;padding:6px;color:var(--muted);align-items:center}.filters input{accent-color:var(--cyan)}
+.results{min-width:0;padding:20px clamp(16px,2vw,40px) 60px}.heading,.toolbar,#tabs{display:flex;align-items:center;gap:12px}.heading{justify-content:space-between}.heading h1{font-size:28px;letter-spacing:-.04em}.heading span,#status{color:var(--muted)}.toolbar{margin:18px 0}.toolbar input{flex:1;min-width:0}.toolbar input,.toolbar select,#more{border:1px solid var(--edge);border-radius:8px;background:#1b1b1b;color:var(--ink);padding:10px 14px;font:inherit}
+#tabs{overflow:auto;gap:4px;border-bottom:1px solid var(--edge);margin-bottom:24px}#tabs button{white-space:nowrap;background:transparent;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:12px;font:inherit;cursor:pointer}#tabs button[aria-pressed=true]{border-color:var(--cyan);color:var(--cyan)}
+.table-wrap{overflow:auto;border:1px solid var(--edge);border-radius:12px;background:#171717}.results table{width:100%;border-collapse:collapse;font-size:14px}.results th,.results td{padding:14px 16px;text-align:left;border-bottom:1px solid #333333;white-space:nowrap}.results th{color:var(--muted);font-weight:500}.results td small{display:block;color:var(--muted);margin-top:4px}.results tbody tr:hover{background:#212121}#more{cursor:pointer}
+@media(max-width:760px){.browser{display:block}.filters{border-bottom:1px solid var(--edge);padding:14px 16px}.results{padding:16px}.toolbar{gap:6px}}
+.filters .select-filter{display:grid;gap:8px;margin:18px 0}.select-filter select{width:100%;padding:8px;border-radius:6px;border:1px solid var(--edge);background:var(--surface);color:var(--ink)}
+.results .model-logo{display:grid;place-items:center;float:left;width:34px;height:34px;margin:1px 12px 0 0;border-radius:8px;background:#f4f6fb;color:#373737;font-size:12px;font-weight:700}.model-logo img{display:block;object-fit:contain}
+.results table{font:400 14px/1.35 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;min-width:920px}
+.results th,.results td{height:48px;text-align:right;padding:8px 12px}
+.results :is(th,td):first-child{text-align:left;padding-left:16px}
+.results td:first-child a{text-decoration:underline;text-decoration-color:#586a7f;text-underline-offset:3px;vertical-align:middle}
+.results .model-logo{float:none;display:inline-grid;vertical-align:middle;width:26px;height:26px;margin:0 9px 0 0;border-radius:5px}
+.results .model-logo img{width:21px;height:21px}
+.results :is(td,th):last-child{width:36px;padding-inline:4px 8px}
+#columns{position:relative}#columns summary{cursor:pointer;list-style:none;border:1px solid var(--edge);border-radius:6px;padding:4px;text-align:center}
+#column-options{position:absolute;z-index:2;right:0;top:100%;width:155px;background:#202020;border:1px solid var(--edge);border-radius:6px;padding:8px;text-align:left}#column-options label{display:flex;gap:8px;padding:5px}
+.results .hide-column-2 :is(th,td):nth-child(2){display:none}
+.results .hide-column-3 :is(th,td):nth-child(3){display:none}
+.results .hide-column-4 :is(th,td):nth-child(4){display:none}
+.results .hide-column-5 :is(th,td):nth-child(5){display:none}
+.results .hide-column-6 :is(th,td):nth-child(6){display:none}
+.results .hide-column-7 :is(th,td):nth-child(7){display:none}
+.results .hide-column-8 :is(th,td):nth-child(8){display:none}
+.sort-column{appearance:none;border:0;background:transparent;color:inherit;font:inherit;padding:3px 0;cursor:pointer}th[aria-sort="ascending"] .sort-column::before{content:"↑ "}th[aria-sort="descending"] .sort-column::before{content:"↓ "}.select-filter input[type="number"]{width:100%;padding:.55rem;color:inherit;background:#181818;border:1px solid var(--edge);border-radius:6px}

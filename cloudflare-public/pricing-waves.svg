@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 100" preserveAspectRatio="none">
+  <style>
+    .ribbons { animation: travel 8.5s linear infinite; }
+    @keyframes travel { from { transform: translateX(-1440px); } to { transform: translateX(0); } }
+    @media (prefers-reduced-motion: reduce) { .ribbons { animation: none; } }
+  </style>
+  <defs>
+    <path id="wave" d="M0 36 C120 23 240 12 360 12 S600 23 720 36 S960 60 1080 60 S1320 49 1440 36"/>
+    <g id="period" fill="none" stroke-width="3">
+      <use href="#wave" stroke="#02eff1"/>
+      <use href="#wave" y="9" stroke="#42f518"/>
+      <use href="#wave" y="18" stroke="#ffca09"/>
+      <use href="#wave" y="27" stroke="#ff2446"/>
+    </g>
+    <g id="strip"><use href="#period"/><use href="#period" x="1440"/></g>
+    <filter id="halo" x="-5%" y="-50%" width="110%" height="200%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+  </defs>
+  <g class="ribbons">
+    <use href="#strip" filter="url(#halo)" opacity=".85"/>
+    <use href="#strip"/>
+  </g>
+</svg>
+

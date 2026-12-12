@@ -1,0 +1,1663 @@
+https://example.com/docs/quickstart
+# API quickstart
+Send a text question through Channel and trace its cost to your client statement. Choose TypeScript SDK, TypeScript (fetch), Python, cURL, Go, Rust or C++. Each example uses the same Channel client key.
+Coming from OpenRouter's Quickstart (https://openrouter.ai/docs/quickstart)? That guide starts with the Responses API. Channel accepts a stateless Responses subset at POST /v1/responses and also supports Chat Completions. Set store: false; stored Responses and previous_response_id are not supported. Both endpoints use a Channel client key and return Channel billing receipts. See Responses compatibility and limits (https://example.com/docs/api-reference#responses) before migrating an application.
+
+## Choose an OpenRouter-style integration
+OpenRouter's quickstart offers direct API calls, client SDKs and an Agent SDK. Channel currently offers a compatible HTTP API; use an OpenAI-compatible client SDK against https://app.example.com/v1 where its request format matches the documented subset. Channel does not provide an Agent SDK or a hosted agent loop. Keep tool execution, conversation state, retries and per-step spend controls in your application. Each inference call is billed separately.
+For the Responses-first workflow, start with this stateless request. Set store:false and send the complete input on each turn. Channel does not support stored Responses or previous_response_id.
+
+```
+curl --fail-with-body https://app.example.com/v1/responses -H "Authorization: Bearer $CHANNEL_API_KEY" -H "Content-Type: application/json" -d '{"model":"gpt-5.4-mini","input":"Summarise this request in one sentence.","max_output_tokens":128,"store":false}'
+```
+
+Channel's callable API currently covers text and supported inline-image questions, Chat Completions, the documented stateless Responses subset, Anthropic Messages, embeddings and queued batch records. The OpenRouter-specific Decisions, image generation, speech generation/transcription and video-generation endpoints are unavailable. Batch records can be created, inspected and cancelled, but queued inference execution and result delivery are not available. Check the endpoint coverage table (https://example.com/docs/overview#migration-coverage) and the API reference (https://example.com/docs/api-reference) before porting a workflow.
+X-OpenRouter-Title is accepted as a Channel app label and appears on the request statement; X-Title is an alias. HTTP-Referer is not used for OpenRouter rankings or routing in Channel. OpenRouter's EU endpoint and residency guarantees are not provided by Channel; do not treat a model or provider region filter as a data-residency guarantee.
+
+
+## Get a client key
+Open your live workspace (https://app.example.com/workspace) and sign in with a verified Google or GitHub account. If you signed up with a password, sign in first and link your verified account there. Open Credits to check your balance. Each verified workspace gets a one-off £0.25 trial without a card. Multiple client keys share that balance.
+Under Keys, enter a client name and create its key. Save the key when it appears. For a first call without writing code, open Chat, send a short question and open Statements for that client. To call from your application, follow the example below.
+Set CHANNEL_API_KEY in the environment of your server or terminal. Send it as Authorization: Bearer <client key>. Keep it out of browser bundles and source control.
+
+
+## Send your first request
+POST https://app.example.com/v1/chat/completions
+Send an optional leading system or developer message followed by up to 31 alternating user and assistant text messages, starting and ending with user, totalling up to 4,096 UTF-8 bytes. These examples use the default JSON response. To display text as it arrives, see streaming chat and its final receipt (https://example.com/docs/api-reference#streaming-chat). Each example prints the answer and a JSON receipt with its request ID, GBP debit, provider USD cost and EUR equivalent.
+
+
+## Choose a model
+Use the model list filtered for text input and structured output (https://app.example.com/v1/models?input_modalities=text&supported_parameters=structured_outputs) to find configured routes for a form-extraction job. No key is needed for discovery. For a request that needs both text and image input, use input_modalities=text,image. Every input type must match. An empty data list means no configured model meets those requirements.
+OpenAI · gpt-5.4-mini
+Verified through a client key and GBP settlement.
+Google · gemini-3.1-flash-lite
+Verified through the same endpoint. Change the model string in the example.
+Anthropic · claude-haiku-4-5-20251001
+Adapter deployed. The last inference test was blocked by the provider account balance.
+The model explorer (https://example.com/models) includes catalogue entries beyond the callable routes above. For a follow-up, send the earlier user question, the assistant reply and the new user question together in the messages array.
+
+
+## Read the client statement
+GET https://app.example.com/v1/statement with the same bearer key returns the current UTC month for that client. Match channel.request from the chat response to requests[].request. Divide micro_gbp by 1,000,000 for pounds. For example, a first request costing 25 micro-GBP appears as £0.000025. From a fresh £0.25 trial that leaves £0.249975, assuming there are no other requests or holds. For a request settled in a previous UTC month, select its settlement month using ?month=YYYY-MM. The receipt reconciliation example (https://example.com/docs/cookbook#section-0) checks all three currency amounts against the matching statement row.
+Each settled row records the model, input, cached and output tokens, USD cost in nanodollars, and the GBP exchange rate and date. USD uses billionths of a dollar (usd_nano). EUR uses millionths of a euro (micro_eur), converted at the stored eur_per_usd rate on the FX date. Earlier statements may lack EUR. Only GBP is debited. The workspace platform fee of 4.5% is collected at top-up. A settled request deducts the model cost from available credit.
+
+
+## Handle errors
+400 · Invalid request
+Check the model ID, message count and UTF-8 length.
+401 / 403 · Access
+Use an active client key for inference. A workspace session or management key cannot run inference.
+402 · Insufficient credit
+Check the available balance before sending another request.
+429 · Rate limit
+If the response includes code: provider_rate_limited and billing_status: released, Channel released the hold. Honour the Retry-After delay in seconds when present. For example, a value of 12 means wait at least 12 seconds before sending a fresh request.
+502 / 503 · Provider or service unavailable
+When the gateway returns a billing receipt, save the X-Channel-Request-Id response header before reading the JSON body. This also works for settled non-streaming replies. If reading the body fails, use that ID to locate the request on the client statement. If x-should-retry: false is present, stop automatic retries. A pending hold means Channel is reconciling the request. A settled error means the provider usage has already been recorded. Look up the request on the client statement before deciding whether to submit again. A repeat submission is a new billable request.
+
+## After your first request
+You can find a model within your price range (https://example.com/docs/api-reference#search-models), reuse a workspace routing preset (https://example.com/docs/api-reference#presets), or generate vectors and match their cost to a statement (https://example.com/docs/api-reference#embeddings).
+
+## Building with a coding assistant
+Give your assistant the Channel documentation index (https://example.com/docs/llms.txt) and ask it to use the connected model list, read the API contract and keep the key in your server environment. Check the request receipt against the client statement after the first call.
+For function calls, read tool_limits on the model record. Channel measures the complete tools array and the complete tool-history messages array separately, using the UTF-8 length of compact JSON. Roles, call IDs, arguments and JSON punctuation count. The 31-message history limit includes the leading instruction. Oversized tool histories are rejected before inference. See returning tool results (https://example.com/docs/api-reference#parallel-tools).
+
+## Connect an existing OpenAI client
+Set the SDK base URL to https://app.example.com/v1, supply the workspace client key from CHANNEL_API_KEY, and select a callable model from GET /v1/models. The SDK appends the operation path. For a first request, disable automatic retries so a connection interruption can be checked against the client statement before resubmission.
+
+```
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://app.example.com/v1",
+    api_key=os.environ["CHANNEL_API_KEY"],
+    max_retries=0,
+)
+reply = client.chat.completions.create(
+    model="gpt-5.4-mini",
+    messages=[{"role": "user", "content": "What measures wind speed?"}],
+)
+print(reply.choices[0].message.content)
+```
+
+This example uses the Python openai package. For TypeScript, use the TypeScript SDK example (https://example.com/docs/client-sdks#typescript-sdk). Check the compatibility guide (https://example.com/docs/client-sdks#section-3) before migrating other operations.
+
+## Send a text request with the Responses API
+
+In Bash, set CHANNEL_API_KEY to your client key and run this request.
+
+
+```
+curl --fail-with-body https://app.example.com/v1/responses -H "Authorization: Bearer $CHANNEL_API_KEY" -H "Content-Type: application/json" -d '{"model":"gpt-5.4-mini","input":"Name the capital of France.","max_output_tokens":128,"store":false}'
+```
+
+
+To preview the route before spending credit, send the same body to /v1/responses/preview. In a completed text response, find a message in output and read the text field of its output_text content item. For a follow-up, include the earlier messages in input. Channel handles Responses calls independently.
+
+
+### Check for a partial answer
+Read status before using the answer. If it is incomplete, keep the returned text as a partial result. Check incomplete_details.reason: max_output_tokens means the generation reached its output limit. If you need the rest, send the original request again with a higher supported output limit. This starts a new, separately metered request. For model_context_window_exceeded, shorten the input or select a model with a larger context window.
+
+## Send a Claude Messages request from PowerShell
+Set CHANNEL_API_KEY in your environment to a Channel workspace client key. The following example previews the route first. Review the eligible model and maximum credit hold before running the final two lines to send a billable message.
+
+```
+$base = 'https://app.example.com/v1/messages'
+$headers = @{
+    'x-api-key' = $env:CHANNEL_API_KEY
+    'anthropic-version' = '2023-06-01'
+}
+$body = @{
+    model = 'claude-haiku-4-5-20251001'
+    max_tokens = 32
+    messages = @(@{ role = 'user'; content = 'What measures wind speed?' })
+} | ConvertTo-Json -Depth 5
+$params = @{ Method = 'Post'; Headers = $headers; ContentType = 'application/json'; Body = $body }
+Invoke-RestMethod @params -Uri "$base/preview"
+
+$answer = Invoke-RestMethod @params -Uri $base
+$answer.content | Where-Object type -eq 'text' | Select-Object -ExpandProperty text
+```
+
+The preview checks routing without contacting Claude. A successful preview can still be followed by an upstream billing or availability error. See the API reference (https://example.com/docs/api-reference) for Messages errors and receipts.
+
+## Read or export a client statement
+Use your client key to request GET /v1/statement?format=json. Divide total_micro_gbp by 1,000,000 for the total in pounds. To download the same statement as CSV, use format=csv. Supply a single format. Repeated format parameters return HTTP 400.
+
+## Rust
+Setup
+```
+cargo new channel-demo
+cd channel-demo
+cargo add reqwest@0.12 --features blocking,json
+cargo add serde_json
+```
+
+src/main.rs
+```rust
+use reqwest::blocking::Client;
+use serde_json::{json, Value};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let key = std::env::var("CHANNEL_API_KEY")?;
+    let response = Client::new()
+        .post("https://app.example.com/v1/chat/completions")
+        .bearer_auth(key)
+        .json(&json!({
+            "model": "gpt-5.4-mini",
+            "messages": [{"role": "user", "content": "What measures wind speed?"}]
+        }))
+        .send()?;
+    let status = response.status();
+    if !status.is_success() {
+        let headers = response.headers();
+        if headers.get("x-should-retry").and_then(|v| v.to_str().ok()) == Some("false") {
+            eprintln!("Check the client statement before submitting another request.");
+        } else if status.as_u16() == 429 {
+            if let Some(wait) = headers.get("retry-after").and_then(|v| v.to_str().ok()) {
+                eprintln!("Retry-After: {wait}");
+            }
+        }
+        let body = response.text()?;
+        return Err(format!("Channel HTTP {status}: {body}").into());
+    }
+    let data: Value = response.json()?;
+    println!("{}", data["choices"][0]["message"]["content"].as_str().unwrap_or(""));
+    println!("Receipt: {}", data["channel"]);
+    Ok(())
+}
+```
+
+Run
+```
+cargo run
+```
+
+## Python
+Setup
+```
+Python 3 · standard library
+```
+
+channel_demo.py
+```python
+import json
+import os
+from http.client import IncompleteRead, RemoteDisconnected
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+payload = {"model": "gpt-5.4-mini", "messages": [
+    {"role": "user", "content": "What measures wind speed?"}
+]}
+request = Request("https://app.example.com/v1/chat/completions", data=json.dumps(payload).encode(),
+                  headers={"User-Agent": "Channel-Quickstart/1.0", "Content-Type": "application/json",
+                           "Authorization": "Bearer " + os.environ["CHANNEL_API_KEY"]})
+try:
+    with urlopen(request, timeout=90) as response:
+        data = json.load(response)
+except HTTPError as error:
+    if error.headers.get("x-should-retry") == "false":
+        print("Check the client statement before submitting another request.")
+    elif error.code == 429 and error.headers.get("Retry-After"):
+        print("Retry-After:", error.headers["Retry-After"], "seconds")
+    raise SystemExit(f"{error.code}: {error.read().decode()}")
+except (URLError, TimeoutError, IncompleteRead, RemoteDisconnected, ConnectionResetError):
+    raise SystemExit("Connection interrupted. Check the client statement before resubmitting.")
+print(data["choices"][0]["message"]["content"])
+print("Receipt:", json.dumps(data["channel"]))
+```
+
+Run
+```
+python channel_demo.py
+```
+
+## C++
+Setup
+```
+Install CMake, a C++17 compiler, and the cpr and nlohmann-json packages (for example via vcpkg). Configure CMake with your package manager’s toolchain.
+```
+
+main.cpp
+```cpp
+#include <cpr/cpr.h>
+#include <nlohmann/json.hpp>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+
+int main() {
+    using json = nlohmann::json;
+    const char* key = std::getenv("CHANNEL_API_KEY");
+    if (!key) { std::cerr << "Set CHANNEL_API_KEY"; return 1; }
+    json question = {{"role", "user"}, {"content", "What measures wind speed?"}};
+    json payload = {{"model", "gpt-5.4-mini"}, {"messages", json::array({question})}};
+    auto response = cpr::Post(cpr::Url{"https://app.example.com/v1/chat/completions"},
+        cpr::Header{{"User-Agent", "Channel-Quickstart/1.0"}, {"Authorization", std::string("Bearer ") + key},
+                    {"Content-Type", "application/json"}},
+        cpr::Body{payload.dump()}, cpr::Timeout{90000});
+    if (response.status_code != 200) {
+        std::cerr << response.status_code << " " << response.text;
+        return 1;
+    }
+    auto data = json::parse(response.text);
+    std::cout << data.at("choices").at(0).at("message").at("content").get<std::string>()
+              << "\nReceipt: " << data.at("channel").dump() << "\n";
+}
+```
+
+CMakeLists.txt
+```cmake
+cmake_minimum_required(VERSION 3.20)
+project(channel_demo LANGUAGES CXX)
+find_package(cpr CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
+add_executable(channel_demo main.cpp)
+target_compile_features(channel_demo PRIVATE cxx_std_17)
+target_link_libraries(channel_demo PRIVATE cpr::cpr nlohmann_json::nlohmann_json)
+```
+
+Run
+```
+cmake -S . -B build
+cmake --build build --config Release
+# Windows PowerShell (multi-configuration generator):
+.\build\Release\channel_demo.exe
+# Linux or macOS (single-configuration generator):
+./build/channel_demo
+```
+
+## TypeScript SDK
+Setup
+```
+With Node.js 22+ installed, run:
+npm install -D tsx typescript @types/node
+npm install openai
+```
+
+demo.ts
+```typescript
+import OpenAI from "openai";
+
+async function main() {
+  const key = process.env.CHANNEL_API_KEY;
+  if (!key) throw new Error("Set CHANNEL_API_KEY");
+  const client = new OpenAI({ apiKey: key, baseURL: "https://app.example.com/v1", maxRetries: 0 });
+  const reply = await client.chat.completions.create({
+  "model": "gpt-5.4-mini",
+  "messages": [
+    {
+      "role": "user",
+      "content": "What measures wind speed?"
+    }
+  ]
+});
+  console.log(reply.choices[0].message.content);
+  console.log("Receipt:", (reply as typeof reply & {channel: unknown}).channel);
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
+```
+
+Run
+```
+npx tsx demo.ts
+```
+
+## TypeScript (fetch)
+Setup
+```
+With Node.js 22+ installed, run:
+npm install -D tsx typescript @types/node
+```
+
+demo.ts
+```typescript
+async function main() {
+  const key = process.env.CHANNEL_API_KEY;
+  if (!key) throw new Error("Set CHANNEL_API_KEY");
+  const response = await fetch("https://app.example.com/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    body: JSON.stringify({
+  "model": "gpt-5.4-mini",
+  "messages": [
+    {
+      "role": "user",
+      "content": "What measures wind speed?"
+    }
+  ]
+})
+  });
+  if (!response.ok) {
+    const detail = await response.text();
+    if (response.headers.get("x-should-retry") === "false") {
+      console.error("Check the client statement before submitting another request.");
+    } else if (response.status === 429 && response.headers.has("retry-after")) {
+      console.error("Retry-After:", response.headers.get("retry-after"));
+    }
+    throw new Error("Channel HTTP " + response.status + ": " + detail);
+  }
+  const reply = await response.json();
+  console.log(reply.choices[0].message.content, reply.channel);
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
+```
+
+Run
+```
+npx tsx demo.ts
+```
+
+## cURL
+Setup
+```
+Use Bash or another POSIX shell with curl 7.76+.
+```
+
+demo.sh
+```bash
+curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 90 'https://app.example.com/v1/chat/completions' \
+  -H "Authorization: Bearer ${CHANNEL_API_KEY:?Set CHANNEL_API_KEY}" \
+  -H 'Content-Type: application/json' \
+  --data '{
+  "model": "gpt-5.4-mini",
+  "messages": [
+    {
+      "role": "user",
+      "content": "What measures wind speed?"
+    }
+  ]
+}'
+```
+
+Run
+```
+sh demo.sh
+```
+
+## Go
+Setup
+```
+Install Go. This example uses the standard library.
+```
+
+main.go
+```go
+package main
+
+import (
+    "encoding/json"
+    "fmt"
+    "io"
+    "log"
+    "net/http"
+    "os"
+    "strings"
+    "time"
+)
+
+func main() {
+    key := os.Getenv("CHANNEL_API_KEY")
+    if key == "" { log.Fatal("Set CHANNEL_API_KEY") }
+    req, err := http.NewRequest("POST", "https://app.example.com/v1/chat/completions", strings.NewReader(`{
+  "model": "gpt-5.4-mini",
+  "messages": [
+    {
+      "role": "user",
+      "content": "What measures wind speed?"
+    }
+  ]
+}`))
+    if err != nil { log.Fatal(err) }
+    req.Header.Set("Authorization", "Bearer " + key)
+    req.Header.Set("Content-Type", "application/json")
+    client := &http.Client{
+        Timeout: 90 * time.Second,
+        CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+    }
+    res, err := client.Do(req)
+    if err != nil { log.Fatal(err) }
+    defer res.Body.Close()
+    body, err := io.ReadAll(res.Body)
+    if err != nil { log.Fatal(err) }
+    if res.StatusCode != http.StatusOK { log.Fatalf("%s: %s", res.Status, body) }
+    var reply struct {
+        Choices []struct { Message struct { Content string } }
+        Channel struct {
+            Request string
+            MicroGBP *int64 `json:"micro_gbp"`
+        }
+    }
+    if err := json.Unmarshal(body, &reply); err != nil { log.Fatal(err) }
+    if len(reply.Choices) == 0 || reply.Channel.Request == "" || reply.Channel.MicroGBP == nil {
+        log.Fatal("Incomplete Channel response. Check the client statement before resubmitting.")
+    }
+    fmt.Println(reply.Choices[0].Message.Content)
+    fmt.Printf("Request %s, charge %d micro-GBP\n", reply.Channel.Request, *reply.Channel.MicroGBP)
+}
+```
+
+Run
+```
+go run main.go
+```
+
+https://example.com/docs/overview
+# Developer overview
+
+## Channel’s principles
+Give each client one key, let the caller choose which providers receive their question, and make each charge traceable to a request. An agency can manage multiple client keys against one prepaid workspace balance and see model usage separately for each client.
+
+
+## Make your first request
+Create a client key in the workspace and fund the workspace wallet. Keep the key on your server. Send a POST to https://app.example.com/v1/chat/completions with a bearer token and a JSON body. Use the returned channel.request to find the matching statement entry. The quickstart (https://example.com/docs/quickstart) has examples for TypeScript SDK, TypeScript (fetch), Python, cURL, Go, Rust and C++.
+
+
+## Migrate an OpenRouter application
+Point your SDK at https://app.example.com/v1 and load a Channel client key from CHANNEL_API_KEY. Use a separate configuration for the migration test so you can compare receipts before switching production traffic.
+Query GET /v1/models/user with the client key. Pick a qualified_id returned for that workspace. If the application previously sent openrouter/auto, use channel/auto and inspect the eligible models. If the application relies on a particular provider, include provider.only in the request.
+Send your intended Chat Completions body to POST /v1/routing/preview. For Responses input, use POST /v1/responses/preview. Inspect routes, routing_decision and maximum_hold_micro_gbp. A preview tests eligibility without inference or a wallet hold. It cannot confirm provider account credit or predict the answer.
+For the first inference, send the same body to /v1/chat/completions or /v1/responses. X-OpenRouter-Title can continue to identify the app. Send X-Channel-Metadata: enabled to inspect the routing decision with the reply. Compare channel.request and channel.micro_gbp with the matching GET /v1/statement row. Repeat with a representative tool call or stream if your app uses them.
+Example Chat Completions preview body
+
+```
+{"model":"channel/auto","provider":{"only":["openai"]},"messages":[{"role":"user","content":"Reply with OK."}]}
+```
+
+
+## Check endpoint compatibility before migrating
+ | Workflow | Channel support | Integration guidance
+ | Chat and image questions | Chat Completions and Responses | Send text or a supported inline image. Discover callable models with GET /v1/models/user. Both endpoints return text or client function calls.
+ | Streaming | Chat Completions and Responses | Read endpoint-specific server-sent events. The terminal Responses event contains its receipt; match it to the statement and check the request ID before retrying an interrupted stream.
+ | Conversation state | Caller-managed history | Keep the relevant messages in your application and send them on the next turn. Channel Responses supports store:false.
+ | Native Anthropic Messages | POST /v1/messages for text and image inputs | Send a Channel client key in x-api-key or Authorization. Supply model, max_tokens and user or assistant messages. Supply system instructions as a string or ordered text blocks. Include up to two inline images alongside text in the final user turn. Read content and channel.request from the response. For client functions, supply tools with object input schemas. Use Chat Completions for streaming.
+ | Embedding vectors | POST /v1/embeddings | Create float or base64-encoded vectors using text-embedding-3-small.
+ | Audio, image generation and video | No audio transcription, image generation or asynchronous video API | Inline image input is supported in chat. The workspace file record (https://example.com/docs/backend-foundations#files) stores text only and does not process media.
+ | Batch inference | POST /v1/batches stores idempotent jobs; inference execution is not running | Jobs remain queued; cancellation is supported and results are pending. Do not rely on this as a batch inference service yet.
+
+## Moving a chat integration to Channel
+Configure the base URL and key together. Read the Channel key from a required environment variable so a missing setting fails before making a call. The gateway accepts an optional leading system or developer message followed by up to 31 alternating user and assistant text messages, starting and ending with user, totalling up to 4,096 UTF-8 bytes. Read the reply from choices[0].message.content. Applications using streaming, native provider endpoints or tool calls need a compatibility check before switching.
+
+
+## Choose a model and input type
+Use the connected routes (https://example.com/docs/routing) to choose a model. For a scanned invoice or drawing, render the relevant page as a PNG or JPEG and send it with a question through Chat Completions (https://example.com/docs/api-reference#media-input) or Responses (https://example.com/docs/api-reference#responses-image). For a text PDF, you can also extract and send the relevant passage. A pasted link is treated as text. Direct PDF, audio and video uploads are currently unsupported.
+
+
+## Control where the question goes
+A single model ID pins the request. To permit an alternative, send an ordered list in models and use provider.only to restrict eligible providers. A recognised availability failure can move the same question to the next eligible model. Check channel.attempts for the sequence and channel.provider for the provider that answered. Channel currently has one host per connected model. It offers no automatic cheapest-host selection, throughput guarantee or UK-only inference guarantee.
+
+
+## Billing FAQ
+Can I try Channel before card checkout is available?
+A verified workspace receives 25p of trial credit. Create a client key, submit a request and match its Channel request ID to the client statement. Hosted card purchases require a configured merchant account. If checkout returns HTTP 503 with the merchant activation message, the purchase has not started and your balance stays the same.
+When do I pay the platform fee?
+A £100 credit top-up carries a £4.50 fee. The wallet receives £100. Individual model requests draw down those credits, with the fee charged once at top-up.
+What if two providers were tried?
+For a successful fallback, the statement lists the attempts and records one usage charge for the model that answered. Use the client key with GET /v1/statement to read the current statement.
+What if the connection drops?
+When Channel records an uncertain outcome it stops forwarding. The client sees a pending hold. A scheduled check runs every ten minutes and releases eligible holds at zero once they are ten minutes old. Submitting the question again creates a separate request.
+What does the statement store?
+For a successful call, the usage record contains identifiers, model, token counts, routing attempts, currency conversion and charges. This describes the billing record only. It does not establish a provider retention policy.
+
+## What happens to a long prompt?
+Channel measures the UTF-8 bytes in all message contents combined. Exactly 4,096 bytes is within the limit. By default, at 4,097 bytes, the gateway returns HTTP 400 before reserving credit or contacting a provider. Send the relevant earlier turns on each call. The gateway accepts a user question, a previous assistant reply and a user follow-up in that order. For long histories, set "plugins":[{"id":"context-compression"}]. Channel accepts up to 1,023 conversation messages plus one optional system message and 262,144 total content bytes before compression. It validates every role, then removes whole user/assistant exchanges from the middle until the forwarded history fits both limits. Channel preserves the leading instruction. If the final user message still exceeds the remaining space, Channel keeps its beginning and end and inserts [...] at the cut. Preview first to see truncated_message_index, the original zero-based position. An instruction leaving fewer than 13 bytes for an oversized final message causes the request to fail before inference. Read channel.messages_removed on success. Disable trimming by omitting the plugin or setting enabled to false. Omitted material is unavailable to the model.
+
+Keep the original document in your application. Select the passage needed for the question, retain its source reference, then check the size of the complete question and excerpt together. For Python use len(message.encode("utf-8")). In Rust use message.len() on a UTF-8 string. In C++ use message.size() on a UTF-8 encoded std::string. For evidence-sensitive tasks, tell the user which excerpt was used.
+
+
+## Workspace and request compatibility
+With a signed-in account session, call GET /v1/account/workspaces to list your workspaces. Use the returned agency ID in GET /v1/account/workspaces/{id} to retrieve one workspace under workspace. Looking it up leaves the current selection in place. To rename an owned child workspace, send PATCH /v1/account/workspaces/{id} with {"name":"Studio"}. A successful reply contains the same agency ID and the saved name. Names must be unique within the account. A duplicate returns HTTP 409. The default workspace has a fixed name. Unknown IDs and workspaces owned by another account return HTTP 404.
+
+Workspaces and guardrails
+A workspace wallet funds its clients. Client keys scope inference and statements. A wallet reservation enforces available credit. A caller can restrict providers on one request. Channel has no documented hierarchy of organisation policies, or per-key guardrail assignments. Workspace owners can enforce a provider allowlist. Clients can preview eligible routes (https://example.com/docs/api-reference#routing-preview) before submitting a paid request.
+
+Files and containers
+Keep originals and execution environments in your application. The inference API has no file upload, reusable file ID, container mount or hosted runtime. Supply a text excerpt to the chat endpoint.
+
+Presets, Body Builder and latest-model resolution
+Store reusable request settings in application code. Build the request with a connected model ID or explicit fallback list. Use a workspace preset (https://example.com/docs/api-reference#presets) to reuse routing settings. Natural-language request building and latest-release aliases remain unavailable.
+
+Structured outputs and decisions
+For a classification such as “accepted” or “needs review”, validate the answer against the allowed values before using it. For schema-constrained replies, request strict JSON Schema on a compatible route. A dedicated Decisions endpoint remains unavailable. A successful HTTP response alone cannot establish schema compliance.
+
+Batch jobs
+Submit and track each chat request individually. Keep its receipt alongside your own job ID. There is no asynchronous batch submission, status endpoint or batch discount in the chat workflow. Retrying a submission creates a separate request.
+
+App attribution
+Use a client key for usage you want to identify on a client statement. Send an optional X-OpenRouter-Title header on chat requests to label usage by application. Channel also accepts X-Title. The first header takes precedence. For example, add -H "X-Title: Invoice review" to the cURL quickstart request. Once the request settles, its statement row contains "app_title":"Invoice review". Two apps can use the same client key and send different titles while charging the same client balance. Use a printable name of up to 128 characters. Look for app_title on the request receipt, client statement and CSV export. The title is caller-supplied and confers no access. Channel does not publish an app ranking. Workspace totals describe usage billed through that workspace.
+For function calls, read tool_limits on the model record. Channel measures the complete tools array and the complete tool-history messages array separately, using the UTF-8 length of compact JSON. Roles, call IDs, arguments and JSON punctuation count. The 31-message history limit includes the leading instruction. Oversized tool histories are rejected before inference. See returning tool results (https://example.com/docs/api-reference#parallel-tools).
+
+## Choose an inference endpoint
+
+Use the endpoint that matches the objects your application already handles. Both accept a Channel client key, apply workspace provider rules, and return a receipt for each successful inference turn.
+
+ | Workflow | Chat Completions | Responses
+
+ | Submit a question | POST /v1/chat/completions with messages | POST /v1/responses with input
+
+ | Read a text answer | Read choices[0].message.content and check the finish reason. | Check status and read text from output_text parts in the output items.
+
+ | Return a function result | Append the assistant message and a tool message carrying tool_call_id. | Append the output items and a function_call_output item carrying call_id.
+
+ | Extract JSON | Set response_format. Place the named schema inside json_schema. | Set text.format. Place the name, strict flag and schema directly inside the format object.
+
+ | Preview without spending credit | POST the chat body to /v1/routing/preview. | POST the Responses body to /v1/responses/preview.
+
+For a follow-up, retain the history in your application. Match each turn’s channel.request to its statement entry. See the Responses request example (https://example.com/docs/api-reference#text-responses) and client function walkthrough (https://example.com/docs/agents#stock-example).
+
+## Check endpoint coverage before migrating an application
+Channel supports text answers and inline image input through its Messages API. For an application that transcribes audio, submits batch inference jobs, generates images or generates video, keep the existing provider integration for that operation. The corresponding Channel routes currently return HTTP 404 with the error Unknown endpoint.
+POST /v1/audio/transcriptions
+POST /v1/batches
+POST /v1/images/generations
+POST /v1/videos
+
+https://example.com/docs/routing
+# Models and routing
+
+## Choose a route
+Use gpt-5.4-mini for OpenAI or gemini-3.1-flash-lite for Google. Both have completed metered production checks. claude-haiku-4-5-20251001 selects Anthropic; the last provider test required account credit. Model availability and provider account funding are separate conditions.
+
+
+## Selection and fallbacks
+Use model to pin a single model, or models to authorise an ordered list. Each of Channel’s three model IDs has one upstream host. For an automatic cross-provider fallback, name both models:
+
+
+```
+{"models":["claude-haiku-4-5-20251001","gemini-3.1-flash-lite"],
+ "provider":{"only":["anthropic","google"],"allow_fallbacks":true},
+ "messages":[{"role":"user","content":"What measures wind speed?"}]}
+```
+
+
+provider.only is a strict allowlist. Use provider.ignore to exclude providers before ordering and fallback. For example, "provider":{"ignore":["google"]} removes Google even if it appears first in the preference order. An empty exclusion list leaves all otherwise eligible routes available. If the filters exclude every requested model, the API returns HTTP 400 before reserving credit. These settings apply to this request only. Optional provider.order prioritises providers within the requested models; unlisted eligible providers remain last. With allow_fallbacks:false a non-empty order restricts retries to the listed providers. Without an order, only the first eligible route can run. Unknown policies return 400. Omitting a fallback list preserves single-model behaviour.
+
+Channel reserves the largest eligible route’s hold once. A missing credential, a recognised provider-credit rejection, or a retryable upstream HTTP 401, 402, 404 or 429 can advance to the next eligible model. An OpenAI HTTP 400 with the specific error code context_length_exceeded also advances to your next eligible model. Other input validation errors stop the chain. On new receipts, an attempt with reason: provider_credit_exhausted means the upstream provider account needs credit. The client can check their own Channel balance separately. An attempt with reason: context_length_exceeded identifies a provider context limit. For each provider contacted, duration_ms measures elapsed gateway time from starting the provider call until the adapter returns or fails. This includes waiting for the response body. It excludes wallet and statement processing. Skipped providers have no timing. Historical receipts can lack this field. On an ambiguous timeout or server error Channel records a pending hold and stops routing. Its ten-minute reconciliation job releases recorded uncertain holds aged ten minutes or more at zero client charge. For example, a hold recorded at 12:03 UTC is seven minutes old at the 12:10 sweep and first qualifies at 12:20. Each sweep handles up to 500 eligible requests, oldest first, so a backlog can delay release. Use the request ID to check its current status before submitting the same work again.
+
+Inspect channel.provider and channel.attempts on success. The client statement stores the attempt sequence as routing_attempts alongside the winning model and its single charge. A fully rejected chain returns an error and request ID; definitive unbilled failures release the hold.
+
+
+## Catalogue, variants and modalities
+The catalogue namespace identifies the model publisher. To find a host that accepts your input, query GET /v1/models?input_modalities=text,image. Channel currently accepts up to two inline PNG, JPEG or WebP images with a question through OpenAI or Google. The 4,096-byte text limit applies separately from the image data URL limit. See the image request format and limits (https://example.com/docs/api-reference#media-input).
+
+
+## Deployment and privacy
+Client keys scope accounting to a Channel workspace. The upstream provider receives the question to perform inference. To restrict an individual chat request, set provider.region to uk, eu or us. Set provider.zdr to true to require a route marked for zero data retention, or provider.data_collection to deny to require that collection policy. These filters also apply to every fallback. If no configured route meets all requested conditions, routing fails before inference. A UK domain and GBP wallet do not establish UK-only inference.
+
+## Choose a model automatically
+Send "model":"channel/auto" to chat or routing preview to consider configured models. Channel filters the pool by workspace provider rules, requested capabilities and price ceilings, then orders eligible routes by the sum of their standard input and output token rates. Explicit provider preferences take precedence. This price-based selection does not measure prompt difficulty or predict the final bill. Set provider.allow_fallbacks to false without an explicit order to try only the first eligible route. Use the returned model and provider to identify the route that answered.
+For example, this request lets Channel choose between Google and OpenAI. Test it first at POST /v1/routing/preview. Send the same body to POST /v1/chat/completions when ready to run inference.
+
+```
+{"model":"channel/auto","provider":{"only":["google","openai"],"max_price":{"completion":2}},"messages":[{"role":"user","content":"Which instrument measures air pressure?"}]}
+```
+
+The ceiling is USD per million output tokens. If every candidate exceeds the ceiling, Channel returns HTTP 400. If workspace policy excludes every candidate, Channel returns HTTP 403. If permitted candidates exist but none has a configured provider key, Channel returns HTTP 503. These checks happen before any credit hold or inference call.
+
+## Check the free model pool
+channel/free is a recognised router that selects only routes explicitly configured as free. It never falls back to paid models. The existing router catalogue does not yet advertise this pool. If no free route is configured and permitted, inference returns HTTP 503 with code no_free_route before reserving credit. The current Channel build has no free route configured, so treat it as unavailable. Use channel/auto or an explicit paid model when you want metered inference.
+Request body when a free route has been configured: {"model":"channel/free","messages":[{"role":"user","content":"Reply with OK."}]}
+
+## Who selects the model?
+
+With an explicit list, your application chooses the eligible models. For example, to try Gemini first and GPT second, send "models":["gemini-3.1-flash-lite","gpt-5.4-mini"] alongside your message. The same order applies to a coding question and a translation request unless you change the policy. A fallback handles an availability failure. It does not evaluate answer quality or run both models to choose a winner.
+
+
+### Moving routing settings from OpenRouter
+
+Automatic model selection
+Use channel/auto for price-based selection from configured models. To pin a model or control the fallback sequence yourself, send a model ID or an ordered list. General-purpose, coding, free-model and multi-model research router IDs from OpenRouter are unsupported. Channel does not score prompts, choose reasoning effort or publish benchmark scores for an automatic router.
+
+Provider preferences and traffic distribution
+Use provider.only for a hard restriction and provider.order for a preference. For example, putting Google first in an order still allows a listed OpenAI model to receive the prompt on fallback. Each connected model has one host. Channel does not divide traffic between hosts using latency, cache state, throughput or price. To try the lowest-priced eligible model across an explicit fallback list, set "provider":{"sort":{"by":"price","partition":"none"}}. Channel compares one regular input token plus one output token using its billing rates. Exclusions and ceilings apply before sorting. An explicit provider order takes priority, with unlisted eligible routes then ordered by price. Equal prices preserve the original model order. Disabling fallbacks tries only the first eligible route. Throughput and latency sorting are unavailable.
+
+Private endpoints and location
+A Channel client key identifies the billing client. Private endpoint provisioning is unavailable. For shared routes, set provider.region to uk, eu or us to require a matching processing-region declaration. Set provider.zdr to true to require a zero-data-retention declaration. Both constraints apply to every candidate, including fallbacks. If no eligible route declares the requested properties, selection fails. These filters describe upstream model processing. They do not establish where the gateway terminates HTTPS or stores billing records.
+
+Model variants
+Append :floor to a connected model ID to request its lowest-price endpoint, for example openai/gpt-5.4-mini:floor. Each connected model currently has one endpoint. An ordered fallback list can use this suffix on individual entries. Workspace rules and price ceilings still apply to the underlying model. Use :nitro for throughput preference. Each connected model currently has a single endpoint, so its throughput and price variants resolve to the same provider. The :free suffix is unsupported. The gateway rejects unknown IDs before reserving wallet funds.
+
+Decision records and pricing
+On success, read model for the serving model and channel.attempts for the routes actually attempted. An eligible model after a successful attempt will have no entry. The statement records the serving model’s usage once. There is no separate model-selection call or routing charge.
+
+## Set input and output price ceilings
+For example, send "provider":{"max_price":{"prompt":0.25,"completion":1.5}} with your model list. Both numbers are USD per million tokens. For cached input, add "input_cache_read":0.025 inside max_price. Each configured route must meet every ceiling. A route with no published cache-read price is excluded when you specify this ceiling. Ordinary input still uses the prompt rate when the provider reports a cache miss. Channel compares the regular input and output rates it uses for billing, before discounts for cached input. You may omit either ceiling. A rate exactly equal to its ceiling qualifies. Channel removes every route above a supplied ceiling before ordering or fallback. If no route qualifies, the gateway returns 400 before reserving funds. These limits constrain unit prices. Use the output-token limit to constrain response length.
+
+## Require support for request parameters
+Set "provider":{"require_parameters":true} when an application relies on every top-level inference parameter it sends. Channel filters the requested models before applying preferences and before reserving credit. Only eligible routes can receive a fallback. For example, a request with a function in tools can use the OpenAI or Anthropic route. Discover eligible models with GET /v1/models?supported_parameters=tools. Both output-token limit fields qualify on all three routes. Unknown plugins also fail in this mode. Use GET /v1/models?supported_parameters=tools to inspect availability first. Omitting the flag preserves the existing request behaviour.
+
+## Require zero data retention
+Send "provider":{"zdr":true} to restrict every candidate, including fallbacks, to endpoints Channel has explicitly marked for zero data retention. To check availability before submitting a prompt, read the public zero-retention endpoint directory (https://app.example.com/v1/endpoints/zdr). Each entry identifies the model and provider. An empty data array means no configured endpoint qualifies. A request requiring it returns a routing error before the prompt is forwarded or a balance is reserved. Setting the flag to false allows the ordinary route selection. This preference concerns provider retention and supplies no processing-region guarantee.
+
+## Follow a function request across a fallback
+Send "models":["claude-haiku-4-5-20251001","gpt-5.4-mini"] alongside the function definition to try Claude first. In a synthetic production check, Anthropic declined because its provider account had insufficient credit. Channel recorded that attempt as unavailable. OpenAI then served the request and returned a stock function call for item A17. Both attempts shared one Channel request ID and the client statement contained one charge of £0.000130. The amount depends on usage and exchange rates.
+Read channel.attempts for the attempt history. Execute the returned function in your application and send its result in a new request. That follow-up has its own receipt.
+
+## Compress chat history around an image
+With the context-compression plugin enabled, Channel can remove earlier text exchanges to make room for a final user message containing a question and inline images. The final image message stays intact. If its question and the initial instruction alone exceed the 4096-byte text allowance, shorten the text and retry. Use the routing preview to inspect retained message indices before sending a paid request. To inspect the inference result itself, send X-Channel-Metadata: enabled and read channel.retained_message_indices on the receipt. Indices start at zero. A retained message can still have shortened text; truncated_message_index identifies that message when present.
+
+## Preview a long Claude Messages conversation
+Use POST /v1/messages/preview with your usual model, max_tokens, system and messages fields. Add "plugins":[{"id":"context-compression"}] to preview which turns Channel will send. A separate system instruction occupies index zero in retained_message_indices. Send the same body to POST /v1/messages when ready to run inference. Setting enabled to false enforces the ordinary input limits.
+
+## Keep function calls with their results
+Enable context-compression for long tool histories to discard the oldest complete user turns. Channel checks the original call IDs and results before removing anything. It retains the initial instruction and the latest user turn, including every parallel result. If that turn alone exceeds the history limits, shorten the tool outputs. Read tool_limits on a tool-capable model in GET /v1/models. With compression enabled, the input can contain up to 1,023 messages and 262,144 UTF-8 bytes of serialised messages JSON. The retained history must fit 31 messages and 4,096 bytes, including the initial instruction. Tool definitions have a separate 4,096-byte allowance. Preview the retained indices before inference.
+
+## Budget for a compressed conversation
+Submit the intended request to POST /v1/routing/preview with your Channel key before sending it for inference. Check retained_message_indices against the turns containing your evidence. If the final message was shortened, truncated_message_index identifies it even though its index also appears in the retained list.
+Read maximum_hold_micro_gbp to see how much available credit the gateway requires. For example, 15,000 micro-GBP is £0.015, or 1.5p. The hold covers the most expensive reservation among the configured fallback candidates. Removing turns can reduce billable input tokens while leaving this reservation unchanged. Use the settled statement entry for the actual charge.
+
+## Interpret price ordering for a long document
+Automatic and price-sorted routing compares the cost of one uncached input token plus one output token. Preview the request and read routing_decision.price_comparison for the eligible model rates, in billionths of a US dollar per token. For a document with 10,000 input tokens and 200 output tokens, multiply each rate by its respective count, add the two products and divide by one billion for estimated USD. Cached inputs and a different output length change the actual cost. The receipt gives settled usage.
+
+## Limit fixed provider fees
+Set "provider":{"max_price":{"request":0,"prompt":1,"completion":5}} to require a zero fixed fee, input pricing up to $1 per million tokens and output pricing up to $5 per million. All ceilings must pass. The request field is measured in USD per call and covers the fixed fee only. Tokens still consume workspace credit. Read pricing.request on the model catalogue entry. For embeddings, pass "provider":{"max_price":{"prompt":0.02,"request":0}} to accept at most $0.02 per million input tokens and a zero fixed fee. The ceiling is inclusive and is checked before allocating credit or transmitting text. A route without a published fixed fee is excluded when the request ceiling is present.
+
+## Restrict provider data collection
+Production availability, 10 December 2026. The public catalogue returned models for data_collection=deny, including an unclassified embedding route. Treat the public results as insufficient evidence for a privacy requirement. The behaviour below was verified locally. Enforcement on authenticated production inference is unverified.
+Send "provider":{"data_collection":"deny"} to require a route explicitly classified by Channel as meeting that policy. The filter applies to the primary route and every fallback. To discover eligible models without sending prompt content, query GET /v1/models/user?data_collection=deny&output_modalities=all with the client key. An empty list means the workspace has no classified route for those filters. Include the restriction again on the inference request. The currently configured adapters have no verified classification, so this request returns HTTP 400 before inference. The value allow permits the usual provider selection subject to workspace restrictions. For a public list limited to embeddings, use GET /v1/embeddings/models?data_collection=deny. This list applies the same catalogue filters and returns qualified embedding IDs. For workspace-specific availability use the authenticated models/user endpoint. POST /v1/embeddings also accepts data_collection and zdr in the provider object. The current embedding route has neither classification. Restricted embedding requests return HTTP 400 before provider dispatch or credit reservation. Workspace restrictions still apply when a request specifies allow. Zero data retention is a separate requirement controlled by zdr.
+
+## Restrict automatic routing to approved models
+Use the auto-router plugin with channel/auto. Match a qualified model ID or use * as a wildcard. An exclusion overrides an inclusion. Workspace provider restrictions still apply to every candidate. An empty eligible pool fails before inference.
+
+```
+{"model":"channel/auto","plugins":[{"id":"auto-router","allowed_models":["google/*","openai/gpt-*"],"excluded_models":["openai/*-preview"]}],"messages":[{"role":"user","content":"Explain the invoice in one sentence."}]}
+```
+
+Send this body to /v1/routing/preview to inspect eligible candidates before sending a paid request.
+
+## Keep a primary model or choose the cheapest candidate
+With an explicit models list, {"provider":{"sort":{"by":"price","partition":"model"}}} preserves your model order. Omitting partition from this object also preserves that order. Choose "partition":"none" to compare all eligible models by their combined input and output token rates. With an explicit model list, "sort":"price" preserves the listed model order. To compare prices across models, use "sort":{"by":"price","partition":"none"}. Inspect the result with the routing preview before inference. For example, an application can list OpenAI first and Gemini second while specifying Google as its preferred provider. With model partitioning, the first model still takes priority.
+
+```
+{
+  "models": [
+    "openai/gpt-5.4-mini",
+    "google/gemini-3.1-flash-lite"
+  ],
+  "provider": {
+    "order": [
+      "google"
+    ],
+    "sort": {
+      "by": "price",
+      "partition": "model"
+    }
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "Reply with one word."
+    }
+  ]
+}
+```
+
+With both routes configured and permitted, the preview lists OpenAI then Google. Change partition to none to put the preferred Google provider first across the entire list. Adding allow_fallbacks: false then limits the plan to Google.
+
+## Inspect a routing decision
+For a balance check, read maximum_hold_micro_gbp. Channel reserves the largest hold among the configured routes eligible to serve this request. An unconfigured fallback contributes zero to this calculation. The preview itself reserves no credit. Concurrent calls can change the available balance before you submit. The routing preview includes routing_decision. Read ordering in priority order, required_parameters for capabilities used in filtering, and candidates for the configured routes left after permissions and preferences are applied. On a paid request, send X-Channel-Metadata: enabled to include the same decision in the Channel receipt. Compare the candidate order with attempts to see whether a fallback served the answer.
+
+## Stream with a backup model
+Supply an ordered list of models when your application can accept an answer from either one. Once a provider emits a chunk, Channel keeps that stream with the original provider. If it then fails, Channel records stream_started on the uncertain attempt and retains the hold for reconciliation. Use the request ID to check the statement before deciding whether to start a new request.
+The following request gives Claude the first attempt and permits Gemini to serve the reply if Claude rejects the request before generating an answer.
+
+
+```
+{"models":["anthropic/claude-haiku-4-5-20251001","google/gemini-3.1-flash-lite"],"stream":true,"max_tokens":64,"messages":[{"role":"user","content":"Name the capital of France in one word."}]}
+```
+
+
+In a live test, Claude returned provider_credit_exhausted. Gemini streamed “Paris”. The final receipt recorded both attempts, identified Google as the provider and matched one Gemini statement entry for £0.000003. This figure is the measured cost of that request. If a provider connection breaks after generation may have started, Channel holds the request for reconciliation. Automatic fallback applies only to eligible failures.
+
+## How price sorting relates to your bill
+Channel ranks eligible models by adding the configured price of one uncached input token and one output token. This gives input and output equal weight. Cached input and the length of your eventual answer can change the cost of a request. Use separate prompt and completion price ceilings when your application has a strict rate limit for either.
+Worked example using input at $0.75, cached input at $0.075 and output at $4.50 per million tokens. A response reporting 1,000 input tokens, including 200 cached tokens, and 100 output tokens costs $0.001065 in inference. The calculation is (800 × 0.75 + 200 × 0.075 + 100 × 4.50) ÷ 1,000,000. Use the GBP amount on the Channel receipt to reconcile the workspace statement.
+
+## Prefer a provider and control fallback
+For channel/auto, Channel first filters candidates by workspace policy and request requirements. With global price sorting, providers named in order take priority and the remaining eligible providers follow in price order. With allow_fallbacks set to false, retries stay within the explicit provider order. Check routing_decision.can_try_another_provider to see whether the effective plan contains two or more distinct configured providers. A true value permits a retry after an eligible failure. A connection drop with unknown billing stops the request for reconciliation. Read routing_decision.max_provider_attempts in the preview to see how many configured routes could receive this request. For example, two named, eligible providers give a maximum of two attempts. A successful first attempt ends the request. The receipt records the actual attempts. Without an order, only the first eligible candidate is attempted.
+
+```
+{
+  "model": "channel/auto",
+  "provider": {
+    "sort": "price",
+    "order": [
+      "openai"
+    ],
+    "allow_fallbacks": false
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "Reply with one word."
+    }
+  ]
+}
+```
+
+Send this body to the routing preview to inspect the selection before inference. If OpenAI is eligible, this example selects it even when another provider costs less. With fallbacks disabled and OpenAI alone in order, adding OpenAI to ignore leaves no eligible provider. Channel rejects the request before inference. With fallbacks enabled, order expresses a preference and another permitted provider can serve the request. To permit sending only to OpenAI, set only to ["openai"].
+
+## Diagnose a Claude routing failure
+Look up the request ID with GET /v1/generation?id=REQUEST_ID. In data.attempts, provider_authentication_failed means Anthropic rejected the provider credential supplied by Channel. provider_payment_required means Anthropic returned HTTP 402. provider_credit_exhausted means Anthropic explicitly reported low credit. Give Channel support the request ID when reporting one of these reasons.
+If a later attempt served the request, check the serving provider and charge on the receipt. A Channel authentication error before routing means the caller should check the workspace client key.
+
+## Require permission for text distillation
+Check GET /v1/models?enforce_distillable_text=true for eligible models, or use /v1/models/user with the same filter and your client key to apply workspace restrictions too. An empty list means no eligible model is available. When creating training examples from model output, set provider.enforce_distillable_text to true to require a route explicitly marked as permitting text distillation. Channel applies this filter before choosing the primary model and its fallbacks. Currently no connected route carries that designation, so the preview returns HTTP 400 with No eligible provider. Omitting the field or setting it to false applies ordinary routing and makes no claim about usage rights.
+
+## Filter routes by numerical precision
+Set provider.quantizations to a list such as ["fp8","bf16"]. Each candidate, including fallbacks, must match at least one entry. Use fp4 to include MXFP4 and NVFP4, or fp8 to include MXFP8. Specify a subtype to require it exactly. To inspect a model, call GET /v1/models/{provider}/{model}/endpoints and read data.endpoints[].quantization. Current connected routes have undisclosed precision and match only unknown. Omit the field to allow any precision.
+
+## Preview a low-cost route
+Read supported_cost_tiers on each entry returned by GET /v1/routers. Use GET /v1/routers/user with a client key to see whether your workspace has an eligible model. A router can support a tier even when its workspace model list is empty.
+Send this JSON to POST /v1/routing/preview with your Channel client key. The preview lists eligible providers in dispatch order.
+
+```
+{"model":"channel/auto","plugins":[{"id":"auto-router","cost_tier":"low"}],"max_tokens":64,"messages":[{"role":"user","content":"Summarise the order in one sentence."}]}
+```
+
+Read routing_decision.estimated_input_tokens and routing_decision.output_token_budget. Channel estimates input as one token per four UTF-8 bytes of the submitted messages JSON, rounded up. It ranks candidates using their uncached input rate and the full requested output budget. Explicit provider order takes priority. Each entry in routing_decision.price_comparison includes estimated_cost_usd_nano. Divide by 1,000,000,000 to display the estimate in US dollars. The final statement uses measured provider usage. This estimate can be inaccurate for images, compressed histories and tool definitions.
+
+https://example.com/docs/api-reference
+# API reference
+Send inference traffic to https://app.example.com/v1. The public catalogue lives on example.com. Send credentials only to the app origin.
+
+Download the machine-readable OpenAPI 3.1 document (https://example.com/v1/openapi.json). It describes the verified HTTP request shapes, shared bearer authentication and common error responses. The OpenAPI info.version identifies this published contract; it does not imply that every OpenRouter operation is implemented. Check the feature guides for supported fields, limits, costs and known gaps.
+
+## POST /chat/completions
+Requires a client bearer key and JSON content type. Required fields are a supported model (or a fallback list in models (https://example.com/docs/routing)) and a messages array with an optional leading system or developer instruction and 1–31 alternating user and assistant messages, starting and ending with user. Each message needs non-empty text. The combined content limit is 4,096 UTF-8 bytes. The gateway measures the limit in UTF-8 bytes; emoji and accented characters can occupy more than one byte. Omit stream or set it to false.
+
+
+```
+{"model":"gemini-3.1-flash-lite","messages":[{"role":"user","content":"What measures wind speed?"}]}
+```
+
+
+Read the answer from choices[0].message.content. Keep the provider response ID and the distinct channel.request UUID. The latter joins to Channel’s settlements. Use the returned model version for analysis when an alias resolves to a dated model.
+
+
+## GET /statement
+A client key selects its own statement. A workspace session or management credential may select a client with ?client=First%20app. The response contains month, client, total_micro_gbp and a requests array ordered newest first. Omit month for the current UTC calendar month, or supply ?month=2026-11 for a specific period. Workspace callers can combine client and month. Settled rows belong to the settlement month. An unresolved interrupted request appears in its reservation month until its hold is released. These are current ledger views, so an older period can change after a cross-month settlement. A zero-row response can be valid.
+
+
+## GET /activity
+Workspace access required. Set days to 1, 7, 30, 90 or 365 for a rolling window. The default is 30. To reconcile a statement month, request GET /v1/activity?month=2026-11&group_by=client. Supply one month in YYYY-MM format and omit days. Rows use the UTC settlement month and the response echoes month. Wallet balances are current. For a rolling year of settled app usage for one client, use GET /v1/activity?days=365&group_by=app&client=CLIENT_ID with workspace credentials. URL-encode the client ID. Sum the returned rows by app_title across the window and divide spend by 1,000,000 to convert micro-GBP to pounds. The wallet field still describes the whole workspace. Add format=csv to download the same daily usage rows with their column names. For example, GET /v1/activity?month=2026-12&group_by=client&format=csv exports daily client totals. The spend column is micro-GBP. A blank micro_eur cell means incomplete EUR coverage. A zero is a measured amount. Empty reports contain a header row. Rows group settled usage by UTC day, client and model by default. Use GET /v1/activity?group_by=client to combine all apps, providers and models into one row per client per UTC day. Sum the daily spend values for each client to obtain its total in micro-GBP for the selected window. Use GET /v1/activity?days=30&group_by=app to group by UTC day, client and application title instead. Each row includes the number of settled requests, input, output and cached tokens, and spend in micro-GBP. Each row also includes usd_nano in billionths of a US dollar and micro_eur in millionths of a euro. EUR uses the amounts recorded on the underlying requests. If any request in a group lacks a recorded EUR amount, the group returns null for EUR. Preserve that unknown when combining groups. An absent title appears as null, so historical and unlabelled calls still count. Sum rows across dates for the period total. Equal titles belonging to different clients stay separate. Wallet values available and held use micro-GBP. A rolling 30-day aggregate can differ from a calendar-month statement.
+
+
+## GET and POST /clients
+List client names or create a client with {"name":"First app"}. Creation returns HTTP 201 with client and a one-time key. Names are unique within a workspace, up to 80 characters. A duplicate returns 409. List responses contain names only.
+
+
+## POST and GET /checkout
+Workspace access required. Once merchant checkout is active, submit integer credit_pence between 2000 and 100000. The response supplies the order ID and hosted checkout URL. Check GET /checkout?order=… for provider-confirmed state. An unconfigured merchant returns 503.
+
+
+## GET https://example.com/api/models
+Public discovery endpoint. Returns catalogue metadata, including name, model ID, context length and input/output modalities where available. Catalogue pricing and benchmark fields describe listed offerings. Use the routing guide (https://example.com/docs/routing) to select a callable Channel ID.
+
+## Stream a text reply
+Find configured streaming models with GET /v1/models?supported_parameters=stream. Add ,tools to require streamed function calls too. For clients that configure the final usage chunk, query GET /v1/models?supported_parameters=stream_options. Supply the endpoints filter to check the intended API. Streaming currently runs on Chat Completions. Set stream_options.include_usage to true for token counts in the final receipt chunk (the Channel default). Set it to false to omit the usage field. The channel receipt still contains the request ID and settled cost in either case. To reconcile a stream, read channel.request and channel.micro_gbp from the last JSON event before [DONE]. Look up that request on the client statement and compare micro_gbp. In two live GPT-5.4 mini calls, one with each usage setting, each receipt matched one statement row for £0.000025. Adding endpoints=/v1/responses to the stream filter returns an empty list.
+Send the following JSON to POST /v1/chat/completions with a client bearer key. Use an HTTP client that reads the response body incrementally. With cURL, use --no-buffer.
+
+
+```
+{"model":"openai/gpt-5.4-mini","stream":true,"messages":[{"role":"user","content":"Say hello."}]}
+```
+
+
+The response uses text/event-stream. Decode complete events as they arrive and append each choices[0].delta.content to the answer. An event with empty choices carries final usage and the Channel receipt, including channel.micro_gbp. The final marker is data: [DONE]. Save the X-Channel-Request-Id response header to find the request on the client statement even if the connection closes early.
+
+Inspect each event for an error, including after HTTP 200. If the client disconnects, Channel continues trying to collect final provider usage. An interrupted provider connection can leave a pending hold. Check the statement before retrying. For Gemini text streaming, use google/gemini-3.1-flash-lite with the same request and event reader. Gemini reasoning tokens, when reported, contribute to output usage. For Claude text or client function calls, use anthropic/claude-haiku-4-5-20251001. If an upstream account has insufficient credit, a stream can end with an error event containing provider_credit_exhausted in its routing attempts. A released billing status means the client owes zero for that request. OpenAI chat also streams client function calls. Group delta.tool_calls by their numeric index and append each argument fragment in order. After a complete tool-call finish, validate the assembled arguments against your tool schema before running the function. Submit the result with the corresponding tool_call_id in your next request.
+
+## Send an image with a chat question
+Use GET /v1/models?input_modalities=image to find configured image routes. On Chat Completions, put one or two inline PNG, JPEG or WebP images in the final user message alongside a text question. Supply each image as a base64 data URL. Together the URLs may contain up to 1,400,000 characters including their prefixes. For a comparison, send both images in order and refer to the first and second in your question. Channel requests low detail from OpenAI. Claude and Gemini receive the supplied image bytes and MIME type. For Claude, Channel converts each image to a native Messages API image block and uses the input token count returned by Anthropic for billing. To select Gemini explicitly, use google/gemini-3.1-flash-lite. The text still shares the 4,096-byte conversation limit. Context compression may remove earlier text exchanges. It preserves the final question and inline images together.
+
+```
+{"model":"channel/auto","messages":[{"role":"user","content":[{"type":"text","text":"What colour is the square?"},{"type":"image_url","image_url":{"url":"data:image/png;base64,REPLACE_WITH_IMAGE_BYTES","detail":"low"}}]}]}
+```
+
+Replace the placeholder with base64-encoded image bytes. Image validation errors include a corrective message and the zero-based message_index in the normalised conversation. A leading instruction occupies index zero. Fix the indicated input before resubmitting. Preview the same body at /v1/routing/preview to see eligible providers. Remote image URLs, audio, video and PDF uploads are unsupported. For a document, extract the relevant text or render the page you want to ask about.
+
+### Send the same picture through Responses
+Use POST /v1/responses with the image URL directly on an input_image part. For a free routing check, send the same body to /v1/responses/preview. Both use the chat image limits above. In a verified example, GPT-5.4 mini received a 128 by 128 blue PNG and answered “Blue”. The client statement recorded 36 input tokens, 4 output tokens and 34 micro-GBP (£0.000034). To check your own charge, match channel.request to the request field on your statement. The amount varies with usage and the recorded exchange rate.
+
+```
+{"model":"channel/auto","input":[{"role":"user","content":[{"type":"input_text","text":"What colour is the square?"},{"type":"input_image","image_url":"data:image/png;base64,REPLACE_WITH_IMAGE_BYTES","detail":"low"}]}]}
+```
+
+
+## Control sampling with top_p
+For Chat Completions and Responses, set top_p to a number from 0 to 1. Lower values narrow the pool of likely next tokens. For example, send {"model":"channel/auto","input":"Suggest a short title","top_p":0.8} to /v1/responses/preview to inspect the eligible route. Claude Haiku 4.5 and Gemini accept this setting. When sending a Claude request, choose either temperature or top_p. Supplying both excludes Claude from the route plan. Add strict=true to a catalogue query to catch misspelled filter names. For example, ?strict=true&provder=google returns HTTP 400 and names the unknown filter. A valid query with no matching models returns an empty list. When present, mutually_exclusive_parameters lists groups of settings that allow at most one member per request. For example, [["temperature","top_p"]] lets a client offer either control individually. Query GET /v1/models?supported_parameters=temperature,top_p to discover models that can accept both on the same request. Discover supported models with GET /v1/models?supported_parameters=top_p.
+
+## Count configured models
+Call GET /v1/models/count for the number of models in the public gateway list. The same filters apply to both endpoints. To build a provider-specific model picker, pass provider=openai or a comma-separated list such as provider=openai,google. A model must belong to one of those providers and satisfy the other capability filters. Use /v1/models/user with the same query to apply workspace restrictions. For example, /v1/models/count?supported_parameters=tools counts models that accept client tools. Read the integer from data.count. This counts configured routes, including providers that may temporarily reject requests. For workspace-specific permissions use the authenticated /v1/models/user list.
+
+### Paginate a public model picker
+Use the same filters for the total and each page. These requests include all output types and fetch one model at a time.
+
+```
+curl "https://app.example.com/v1/models/count?output_modalities=all"
+curl "https://app.example.com/v1/models?output_modalities=all&limit=1&offset=0"
+curl "https://app.example.com/v1/models?output_modalities=all&limit=1&offset=1"
+```
+
+Read the total from data.count and the rows from the data array in each list response. A valid limit or offset on the count endpoint leaves the total unchanged. An offset beyond the last model returns an empty list. Catalogue membership can change between requests.
+
+## Find models by response format
+Call GET /v1/models?response_format=text for plain-text answers, response_format=json_object for JSON mode, or response_format=json_schema for strict structured output. Supply a comma-separated list to require every listed format. Plain text is the default on all connected routes, including when provider.require_parameters is true. Unknown formats return HTTP 400.
+
+## GET /v1/models/{id}/endpoints
+Use either id or qualified_id from the connected catalogue. For example, openai/gpt-5.4-mini and gpt-5.4-mini select the same route for chat, previews and presets. Listing both forms as fallback candidates returns HTTP 400 because they identify the same model. Use the model ID to look up the configured provider, accepted generation parameters and USD price per token before you send a prompt. For example, GET /v1/models/gpt-5.4-mini/endpoints returns a data.endpoints array. Check for structured_outputs when your application needs strict JSON Schema. Read limits on a model or endpoint for the gateway output-token cap, total UTF-8 content bytes and number of conversation turns. Each user or assistant message counts as one turn. The optional leading instruction counts towards bytes only. Fields prefixed compression_max_ apply to incoming history when compression is enabled. After trimming, the ordinary limits apply. This public catalogue describes configured routes. Use the authenticated routing preview to apply your workspace restrictions. An unknown or unconfigured model returns 404.
+
+## Application instructions
+Start the conversation with a single developer or system message to supply instructions from your application. Channel maps either role to the system instruction used by its provider adapters and retains it during context compression. Subsequent turns must alternate between user and assistant. Put end-user input in a separate user message.
+
+## Send text as content parts
+A message can contain a string or an ordered array of text parts. For example, "content":[{"type":"text","text":"Seven "},{"type":"text","text":"seats."}] reaches the model as Seven seats.. Include any spaces or newlines you need between parts. The same UTF-8 byte limit applies to the combined content. A mixed array containing an image or unsupported part returns HTTP 400 before a provider call.
+
+## GET /v1/models
+Fetch https://app.example.com/v1/models to populate a model picker. This public, unmetered call returns data, an array of configured routes with an exact model ID, provider in owned_by and input and output modalities. Pass the ID as model in a chat request. To look up one ID, append it to the path. Unknown IDs return 404. A configured credential does not guarantee provider uptime or available provider credit.
+
+## System instructions
+Put instructions in the first message with role system. Follow it with the conversation, ending with a user question. Include the instruction again on subsequent requests. The 4,096-byte limit includes all message contents. A misplaced or repeated system message returns HTTP 400 before any provider call.
+
+```
+{"model":"gpt-5.4-mini","messages":[{"role":"system","content":"Use British English and answer in one sentence."},{"role":"user","content":"What is a barometer?"}]}
+```
+
+
+## Read the serving provider and token usage
+To reconcile prompt caching, read usage.prompt_tokens_details.cached_tokens as a subset of usage.prompt_tokens. For example, 20 input tokens including 10 cached tokens means 10 ordinary input tokens and 10 cache reads. Look up pricing.input_cache_read for the serving model where published, then use the generation receipt for the settled charge. Repeating a prompt creates a new inference request. Channel does not promise a cache hit or replay a previously saved answer.
+On a successful chat, usage.cost gives the inference cost in USD, including any cached-input discount. For exact reconciliation use the integer channel.usd_nano or the GBP debit in channel.micro_gbp. The 4.5% platform fee is applied at top-up. The field provider identifies the provider that served the response. After a fallback, consult channel.attempts to see the earlier attempts. usage.prompt_tokens_details.cached_tokens is the number of input tokens billed at the cache-read rate. These tokens are already included in usage.prompt_tokens. Subtract them once to find the ordinary input-token count. When Gemini reports thought tokens, Channel exposes them in usage.completion_tokens_details.reasoning_tokens. They are already included in usage.completion_tokens. For example, three candidate tokens plus two thought tokens are five billed output tokens. An omitted breakdown means the provider supplied no count. Use the receipt for the settled currency amounts.
+
+## Inspect why a reply ended
+Read choices[0].finish_reason for the common completion status. The adjacent native_finish_reason preserves the original provider value. Gemini returns MAX_TOKENS and Claude returns max_tokens when the output limit is reached. Both map to length. A null native value means the provider supplied no reason. Keep this field alongside the request ID when investigating incomplete answers.
+
+## Stream a Responses result
+Send stream:true to POST /v1/responses to receive server-sent events in the Responses event format. The stream starts with response.created and response.in_progress, then sends output item and text delta events, followed by response.completed or response.incomplete. Read the final response object for status, output, usage and the Channel receipt. Its channel.request matches the X-Channel-Request-Id header and the request on the workspace statement. If the connection ends before a terminal event, check that request on the statement before retrying; an interrupted upstream stream can leave its credit hold pending reconciliation. Streaming does not enable stored Responses: set store:false or omit it. Conversation history remains caller-managed.
+
+```
+curl --no-buffer --fail-with-body https://app.example.com/v1/responses \
+  -H "Authorization: Bearer $CHANNEL_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-5.4-mini","input":"Name the capital of France.","max_output_tokens":128,"store":false,"stream":true}'
+```
+
+
+## Handle an incomplete Responses result
+Check status before treating output as a finished answer or executing a returned function call. When status is incomplete and incomplete_details.reason is max_output_tokens, the provider reached the output budget. Keep partial text for display if appropriate. For structured data, wait for a complete result and validate it before use. The Python response reader (https://example.com/docs/examples/read-structured-response.py) accepts a saved Responses envelope on standard input. It checks completion before parsing JSON. Validate the parsed value against your application schema. A new request with a larger output budget has its own receipt. In a live test GPT-5.4 mini used all 32 output tokens, returned incomplete and settled one statement entry for £0.000120. A separate two-token request was rejected by the provider and its hold was released.
+
+## Limit the response length
+Set max_completion_tokens or max_tokens to an integer from 1 to 256. For example, add "max_tokens":64 to your chat request for a short answer. Omitting the field sets a limit of 256. Both fields may appear together if their values match. Invalid limits return HTTP 400 before credit is reserved. Every eligible fallback receives the same limit. The 1–256 range describes gateway validation. Providers can reject a value within this range. For the same single-digit question on GPT-5.4 mini, a limit of 2 returned a provider rejection with billing_status released. A limit of 16 returned the digit and cost £0.000021. These two observations do not establish the minimum accepted value. If a request fails, inspect billing_status and the provider attempt status before retrying. Model token limits can include reasoning tokens, so the visible answer may be shorter or empty. Usage on your statement comes from the serving provider.
+
+## Configure automatic top-ups
+Read GET /v1/auto-topup with workspace credentials. Check available before offering card setup. The response includes enabled, card (the saved card display), threshold, amount and status. Threshold and amount are in pence. When available, POST {"action":"setup"}, use the returned token in the indicated merchant checkout environment, then POST {"action":"confirm"} after card authorisation. A pending authorisation returns 409. Saving a card leaves automatic payments disabled.
+POST {"action":"enable","threshold":500,"amount":2000} to request £20 of credit when available plus held funds fall below £5. Thresholds range from 1 to 100000 pence and top-ups from 2000 to 100000 pence. A pending payment prevents changes to these settings and returns 409. POST {"action":"disable"} to stop future automatic orders. An order already in progress still goes through reconciliation.
+
+## Restrict bearer keys by IP address
+Read GET /v1/security/ips with workspace credentials. POST {"addresses":["192.0.2.10"]} replaces the entire list. Substitute your own public egress IP before submitting. Supply up to 100 individual IPv4 or IPv6 addresses. Channel normalises equivalent addresses and removes duplicates. CIDR ranges are unsupported.
+Restrictions cover workspace and client bearer keys. A denied bearer request fails authentication. An authenticated workspace browser session can update the list if your egress IP changes. POST {"addresses":[]} clears the restriction.
+
+## Submit and retrieve support tickets
+Use workspace credentials to POST /v1/support with a JSON message field containing up to 2,000 characters. For a billing query, include the Channel request ID and the discrepancy you observed. The API records the message and returns HTTP 201 with the ticket ID. GET /v1/support lists the latest 100 ticket IDs and creation times for this workspace. GET /v1/support?id=YOUR_TICKET_ID returns the original message and timestamp in ticket. A missing or foreign ticket returns 404. Client keys receive 403.
+
+## Inspect workspace request logs
+Use GET /v1/logs?days=7 with workspace credentials. The default window is one day. Accepted windows are 1, 7, 30 and 90 days. Add the optional client query parameter to match an exact client name within the signed-in workspace. URL-encode the name, for example client=First%20app. An unknown name returns an empty logs array. Results are newest first. Set limit to a page size from 1 to 500 (default 500). To read older requests, keep the same days and client filters and pass the returned next_cursor as cursor. Stop when next_cursor is null. The request ID breaks ties between reservations created in the same second. An unknown cursor or one belonging to a different workspace or selected client returns 400. Match request to the Channel request ID on the receipt. Each row identifies the client, time, status and, when recorded, the model, app and token counts. Pending means the hold is outstanding. Released means the hold was returned. For Settled entries, actual is the debit in millionths of a pound.
+
+## Reconcile workspace card top-ups
+Use GET /v1/transactions with workspace credentials to read the latest 100 recorded top-ups. Each row in transactions gives the timestamp and three amounts in pence. credit_pence is the amount added to the wallet, fee_pence is the platform fee and paid_pence is their sum. For a £20 credit purchase these are 2000, 90 and 2090. Trial grants and individual model requests have separate records. Client-scoped keys receive HTTP 403 on both workspace reporting endpoints.
+
+## GET /v1/credits
+Use a workspace session or workspace bearer credential to read the shared GBP wallet. Client inference keys receive 403. The response contains integer millionths of a pound. For example, {"currency":"GBP","available_micro_gbp":990000,"held_micro_gbp":10000} means £0.99 is available and £0.01 is reserved. Use the available amount to monitor spendable credit. A hold can be released or settled. Use the client statement to inspect a final charge. This lookup does not reserve funds for a future request.
+
+## GET /v1/generation?id=…
+Use either the top-level completion id or channel.request from a successful chat. For a provider error, use request. Both successful lookup forms return the same statement reference and settled charge, including when a fallback supplied the answer. The data object reports the billing status, held credit, provider attempts and any recorded token counts and costs. For a settled request, fx_date is the date of the stored exchange-rate quote. Multiply usd_nano by gbp_per_usd, divide by 1,000 and round to the nearest whole micro-pound to reproduce the charge. Use eur_per_usd for the EUR equivalent when present. Older receipts can lack EUR data. A pending receipt has a null GBP charge. A released hold shows zero. A settled call shows its final charge in micro-GBP with provider usage in nanodollars and the EUR equivalent in micro-EUR. Client keys can read their own requests across months. Workspace credentials can read receipts across their own clients. An unknown or out-of-scope ID returns 404.
+
+## Filter connected models
+On GET /v1/models, pass output_modalities to match any listed output type, or all to skip that filter. The default is text. Use supported_parameters and endpoints to require every supplied capability or path. Separate values with commas. Combine the filters to find routes that meet all your requirements.
+
+```
+GET /v1/models?output_modalities=text&supported_parameters=max_tokens&endpoints=/v1/chat/completions
+```
+
+An empty data array means no configured route matches. For example, a picker that requires native tool calling can query ?supported_parameters=tools before offering that workflow. Read architecture.input_modalities and architecture.output_modalities for the formats accepted by the gateway. For example, an image-capable text model reports text+image->text in architecture.modality. The same arrays are available at the top level. Each result describes capabilities Channel exposes through that route.
+
+## Compare model prices
+List and individual model responses include pricing.prompt and pricing.completion as decimal strings in USD per token. Routes that meter cache reads also publish pricing.input_cache_read. For a receipt with cached tokens, subtract the cached count from total input before applying the ordinary prompt rate, then price the cached tokens separately. An absent cache rate means Channel does not publish cache-read pricing for that route. Multiply by one million to compare with a routing price ceiling. Use GET /v1/models?sort=pricing-low-to-high or pricing-high-to-low to sort the filtered results. Channel ranks by the price of one regular input token plus one output token, with model ID breaking ties. For a workload with a different mix, multiply each rate by its own expected token count. Cached input discounts and settlement exchange rates can affect the final charge. Sorting this discovery list does not alter chat routing.
+
+## Export a client statement
+Use GET /v1/statement?format=csv&month=2026-12 with a client key, or add the client name with a workspace credential. The final four columns are provider_id, fx_date, gbp_per_usd and eur_per_usd. They let you match a provider completion and reproduce the converted amounts directly from the file. An empty rate means there is no stored quote for that currency. The download has one row per displayed request. Sum micro_gbp and divide by one million to reconcile the GBP amount with the JSON statement. Pending charges have an empty amount, released holds have zero, and the held amount is separate. USD costs use nanodollars and EUR costs use micro-euros. Routing attempts occupy one JSON-encoded cell. An empty period returns column headers only. Spreadsheet-sensitive text receives a leading apostrophe.
+
+## Extract typed JSON
+Send a client key to POST /v1/extractions with model, non-empty text input, and an object schema. Channel sends a metered structured-output request through the selected model and returns the parsed value in output, usage and the ordinary receipt in channel. The supported local schema subset is object, array, string, integer, number and boolean, with required fields, enum, nested properties/items and additionalProperties:false. Unsupported keywords and malformed schemas return HTTP 400 before inference. A model response that cannot be parsed or does not match the schema returns HTTP 502; the provider call may already have incurred a charge, so inspect the included receipt.
+
+```
+{"model":"gpt-5.4-mini","input":"Seven doors are visible. Extract the count.","schema":{"type":"object","properties":{"quantity":{"type":"integer"}},"required":["quantity"],"additionalProperties":false}}
+```
+
+Read output.quantity as the typed value. This endpoint currently accepts text input; image extraction and custom classification are not included.
+
+## Configure a broadcast destination
+Use a workspace management key to create an HTTPS destination with an explicit list of events. GET lists destinations; GET on the returned ID reads one; PATCH with {"enabled":false} disables it; DELETE removes it. Destinations are private to the workspace and reject plain HTTP and common local-network hostnames. Supported event names are request.completed, request.failed, batch.completed, batch.failed and credit.low. The current gateway stores destination configuration only: it does not dispatch events, sign webhook payloads, retry delivery or expose delivery attempts. Do not rely on a configured destination for operational alerts yet.
+
+
+## Submit and cancel a batch
+Submit JSON with 1–1000 unique custom_id values and object request bodies to POST /v1/batches. Include an Idempotency-Key header. Repeating the same key and body returns the same batch ID; reusing that key with a different body returns HTTP 409. The request body is limited to 1,000,000 UTF-8 bytes. Use GET /v1/batches to list jobs, GET /v1/batches/{id} to inspect one, and POST /v1/batches/{id}/cancel to cancel a queued job. IDs are workspace-scoped. The current local backend stores and cancels queued jobs, but its background inference worker is not implemented yet: jobs remain queued and GET /v1/batches/{id}/results returns HTTP 202. No model call or charge occurs for these queued items.
+
+```
+curl --fail-with-body https://app.example.com/v1/batches \
+  -H "Authorization: Bearer $CHANNEL_API_KEY" \
+  -H "Idempotency-Key: nightly-import-2026-12-11" \
+  -H "Content-Type: application/json" \
+  -d '{"requests":[{"custom_id":"row-1","body":{"model":"gpt-5.4-mini","messages":[{"role":"user","content":"Summarise this row."}]}}]}'
+```
+
+
+## Exchange a workspace PKCE code for a client key
+A workspace owner sends POST /v1/auth/keys with a workspace management key and JSON containing an S256 challenge, challenge_method:"S256" and an HTTPS redirect_uri. Channel returns a random authorization code valid for five minutes. Store the code securely and return it to the application at that redirect URI. The application posts code, the original code_verifier and the exact same redirect_uri to POST /v1/auth/keys/exchange. A successful exchange returns a client-scoped Channel key; the code cannot be exchanged again. Wrong verifiers, changed redirect URIs, expired codes and replayed codes fail. Each returned client key is a separate credential: store it as a secret and revoke it through workspace key management when no longer needed. This route covers the PKCE key-exchange workflow only; it does not implement general OAuth authorization grants, signing-key verification or workload identity.
+
+```
+{"challenge":"BASE64URL_SHA256_CHALLENGE","challenge_method":"S256","redirect_uri":"https://app.example/callback"}
+```
+
+
+```
+{"code":"c_AUTHORIZATION_CODE","code_verifier":"ORIGINAL_RANDOM_VERIFIER","redirect_uri":"https://app.example/callback"}
+```
+
+
+## Create, list and revoke client keys
+Use workspace credentials. Call POST /v1/keys with {"client":"First app"} for an existing client. Save the returned secret key immediately. The separate id identifies this credential for management. GET /v1/keys lists workspace client credentials, including expired entries, the lifetime spend cap and whether each key is disabled. Supply an optional integer days from 1 to 365 when creating a key to set its expiry immediately. Alternatively, set expires_at to a future UTC timestamp in YYYY-MM-DDTHH:mm:ssZ format within 365 days. Supply one expiry option. Omit both for a key with no scheduled expiry. Set the optional limit_micro_gbp to a non-negative safe integer to impose a lifetime spend cap; 1,000,000 units is £1.00. Omit it or send null for no cap. Zero is valid and prevents paid inference. The cap is enforced atomically with the wallet reservation. An open reservation counts against the cap; a released reservation no longer does. Usage remains counted after settlement, so the cap does not reset. A request that would exceed it returns HTTP 402 with code key_spend_limit_exceeded before contacting a provider. GET /v1/keys/{id} returns client, expires_at, last_seen, limit_micro_gbp, disabled, spent_micro_gbp, held_micro_gbp, settled_requests and pending_requests. Spend and hold values are GBP millionths. Settled spend is the sum of actual charges; open holds are the sum of unsettled reservation maximums. Request counts include settled zero-cost calls, while pending counts include only open reservations. These lifetime counters remain attached to the key across disable/re-enable and are isolated to its workspace. Times are Unix seconds; a null expiry/use time means no scheduled expiry or no recorded use, and a null limit means uncapped. Disable or re-enable a key with PATCH /v1/keys/{id} and {"disabled":true} or {"disabled":false}. A disabled key cannot authenticate requests; re-enabling it preserves its usage history and spend cap. Re-enabling an expired key does not restore inference access. Missing, revoked and foreign key IDs return 404. Set a new lifetime on an unexpired key with POST /v1/keys/{id} and {"days":7}. Spend caps cannot currently be changed after key creation. Key responses never return bearer secrets except the one-time creation response.
+To rotate a key, issue its replacement, update your application and verify a read-only statement request. Then call DELETE /v1/keys/{id} for the old ID. Subsequent authentication with the revoked secret returns 401. Previously accepted requests can finish. Billing history belongs to the client and remains accessible with its replacement key. An unknown or out-of-workspace key ID returns 404.
+
+## Manage workspace external users
+Use a workspace credential for GET, POST, PATCH and DELETE /v1/workspace/external-users. Create a record with POST /v1/workspace/external-users and {"external_id":"crm-123","name":"Example contact"}. A workspace can use the same external_id as another workspace; duplicates within one workspace return HTTP 409. The response contains an opaque id scoped to that workspace. GET on the collection lists that workspace records. GET /v1/workspace/external-users/{id} reads one record, PATCH with {"name":"Updated contact"} changes its name, and DELETE removes it. A client key receives HTTP 403; a record ID from another workspace appears as HTTP 404. This endpoint stores the external identifier and display name only; it does not provision an account, member, or invitation.
+
+## Troubleshoot a request
+401 on a client request
+Check the bearer credential in the calling environment. After rotation, use the replacement secret. The management ID returned in the key list cannot authenticate inference.
+403 on a workspace endpoint
+Key management and the shared wallet require workspace access. Use a client key for chat or for its own statement.
+404 during key management
+Read the error body. “Unknown client key” on deletion means the ID is absent from the active client keys visible to that workspace. Use GET /v1/keys to confirm the current list. “Unknown endpoint” means the route itself was unavailable at that URL. Check the API origin and path first. If the error persists, record the UTC time, HTTP method, path and the Cloudflare Ray ID from the response headers for support. Exclude bearer credentials.
+Ambiguous response to key creation
+Check the active key list before repeating a POST. A successful creation returns the secret once. If the response was lost and the new ID can be confidently identified, revoke that ID and issue a fresh credential. Preserve existing application keys when the identity of the new key is unclear.
+502 after submitting chat
+If every contacted provider returns 429 before output, a non-streaming request returns HTTP 429 with code provider_rate_limited, the attempt list and billing_status released. Read the Retry-After header for the longest valid delay supplied by the contacted providers, in seconds. Each attempt records its own retry_after_seconds when available. If the header is absent, use exponential backoff. For an established stream, inspect the error event. Use the Channel request ID, when available, to look up its receipt and billing status. A repeated chat submission can create a separate charge.
+
+## Check the current bearer key
+Before your first paid call or after a rotation, send GET https://app.example.com/v1/key with the same Authorization header your application uses for inference. For a client named First app, the response is {"data":{"client":"First app","scope":"client","is_management_key":false,"expires_at":null}}. Check the client name against your intended billing client. The expires_at field gives the UTC expiry timestamp or null for a key with no scheduled expiry. A workspace key returns null for client and true for is_management_key. Chat requires client scope. Unknown and revoked keys return HTTP 401. This read-only check creates no model request or billing entry.
+
+## Request a JSON object
+Set "response_format":{"type":"json_object"} and explicitly ask for a JSON object in the prompt, for example “Return a JSON object with a city field for the capital of France.” Discover eligible models with GET /v1/models?supported_parameters=response_format. JSON mode selects only compatible routes, including during fallback. A pinned incompatible route or unsupported format returns HTTP 400 before inference. Read choices[0].finish_reason and parse the assistant content before using it. A token limit can truncate the reply and providers can refuse a request. Validate the fields and types in your application. Schema-constrained generation is a separate capability.
+
+## Require a JSON Schema
+Use GET /v1/models?supported_parameters=structured_outputs to discover eligible routes. On Claude, strict schemas use the native Messages API output format. Check the finish reason before parsing a truncated reply or refusal. Channel passes the schema to OpenAI or Gemini in the native format for that provider. For cross-provider fallback, use schema keywords both providers accept. A provider can reject unsupported keywords. Channel removes models without schema support before dispatch. For a status classification, add this field to a normal chat request:
+
+```
+"response_format":{"type":"json_schema","json_schema":{"name":"review","strict":true,"schema":{"type":"object","properties":{"status":{"type":"string","enum":["ready","review"]}},"required":["status"],"additionalProperties":false}}}
+```
+
+Use a named object schema in the provider-supported strict subset. The serialised json_schema object may occupy up to 2,048 UTF-8 bytes. Check for a refusal or a truncated completion before parsing the content. Schema validation constrains the shape of a completed answer. Your application still needs to check whether the classification is correct.
+
+## GET /v1/routers
+GET /v1/routers/user accepts a workspace or client bearer key and lists candidates after workspace model and provider rules are applied. An empty models array means the workspace has no eligible configured candidate. Use the routing preview to apply the parameters of a particular request.
+List automatic router IDs without a key. Each entry gives the default selection strategy and its configured candidate model IDs in default order. Submit the router ID as the chat model. Use an authenticated routing preview to see the candidates for a particular workspace and request.
+
+## GET /v1/providers
+Use this public endpoint to populate a provider selector. For a signed-in workspace, call GET /v1/providers/user with a workspace or client credential. Its provider list includes only configured models permitted by workspace and account policy. A provider can have an empty chat list and still appear because it serves an allowed embedding model. The models array lists chat models. Read embedding_models for embedding IDs. To discover the request path, call GET /v1/model/{slug}/{model-id} and inspect data.endpoints. For example, openai/text-embedding-3-small lists /v1/embeddings. Each entry in data has a display name, routing slug and array of configured model IDs in models. Pass the slug to provider.only, provider.ignore or provider.order. For example, use "provider":{"only":["google"]} with a Google model ID. Discovery requires no key or credit. A listed provider can still reject requests because of an outage or its account balance.
+
+## Restrict one client key to providers
+A workspace management key can set a provider allowlist for one client key using PUT /v1/guardrails/keys/{key-id} with {"allowed_providers":["openai"]}. GET reads the rule. An empty array blocks every provider for that key; DELETE removes the restriction. Workspace provider and model policies still apply, and the request is denied before a credit hold when the intersection is empty. A client key cannot manage guardrails. Unknown, expired, or other-workspace key IDs return 404.
+
+## Reuse workspace routing presets
+For SDKs with a required model field, send "model":"@preset/my-preset". Channel resolves the slug inside the authenticated workspace. This is equivalent to sending "preset":"my-preset" without a model. Use one form per request. A missing preset returns 404. A request without a model, model list or preset returns 400. To opt into price-based selection, use channel/auto.
+With workspace access, POST {"slug":"standard-chat","config":{"models":["gemini-3.1-flash-lite","gpt-5.4-mini"],"provider":{"sort":"price"}}} to /v1/presets. Posting the same slug replaces its settings and records a workspace-scoped revision. Use GET /v1/presets/standard-chat/revisions to list revisions newest first. Restore one with POST /v1/presets/standard-chat/restore and JSON body {"revision":1}, using an ID returned by the revisions endpoint. Only a revision belonging to the signed-in workspace can be restored. Deleting a preset removes its revisions. These routes do not create endpoint-specific provider presets; the saved object is Channel routing configuration.
+Client keys in that workspace can send {"preset":"standard-chat","messages":[{"role":"user","content":"Name the capital of France."}]} to chat completions. A preset supplies the model list and provider policy together. Supplying another routing field alongside the preset returns 400. Per-request text, token limits and response formats still apply. Unknown presets return 404 before a credit reservation. Clients can still send ordinary requests with explicit models. A preset is a reusable configuration and does not impose an organisation-wide restriction.
+
+## Enforce workspace provider boundaries
+POST {"providers":["google","openai"]} to /v1/guardrails/providers with workspace credentials to replace the workspace allowlist. GET reads it. An empty array blocks inference for all clients. DELETE removes the rule and GET then reports null. Changes apply to subsequently evaluated requests. To check a policy deployment, read the allowlist back with the same workspace credential. An unknown provider, a repeated provider or an extra field such as inspect_secrets returns HTTP 400 before the update is saved. This endpoint controls which providers receive a request. Applications that require content inspection must perform that step separately. Direct model requests, presets and fallback routes are all checked before reserving credit. A client preference can narrow this set. If workspace policy excludes every otherwise eligible route, the caller receives HTTP 403. This rule controls provider identity only. It cannot establish processing region or retention terms.
+
+## Preview a chat request
+POST the same chat body and client key to /v1/routing/preview before submitting it to /v1/chat/completions. The preview applies preset resolution, message validation, compression and provider rules. It returns the ordered list of configured eligible routes, the maximum potential hold in micro-GBP, and a count of messages compression would remove. For tool histories, preview checks that every requested call has a matching result before it removes older turns. If preview returns HTTP 400 with code: missing_tool_results, look up the outstanding IDs in missing_tool_call_ids and append the actual results for those calls. Parallel results can arrive in either order. If you receive tool_turn_too_large, shorten the latest tool result or opening instruction and preview again. The retained_message_indices array lists the zero-based positions of surviving messages in delivery order. A jump from 15 to 18 means the exchange at positions 16 and 17 was removed. It contacts no inference provider and creates no reservation. The hold is an upper bound, not a price quote. The eventual request rechecks policy, availability and balance. For a routing-only check, use a synthetic user message.
+
+## Look up a model by ID
+Read GET /v1/models/{id} to inspect pricing, supported request parameters and input limits before sending a question. Use the id or qualified_id from the model list. When a client library encodes the entire qualified ID as one path segment, /v1/models/openai%2Fgpt-5.4-mini returns the same model details as /v1/models/openai/gpt-5.4-mini. Append /endpoints to either form for its configured provider endpoints. An unknown ID returns HTTP 404.
+
+## Control response variation
+Send a numeric temperature from 0 to 2 on a chat request. Lower values favour more probable tokens. Even zero does not guarantee identical replies. Claude Haiku 4.5 accepts 0 through 1. Gemini accepts 0 through 2. For example, a temperature of 1.5 excludes Claude from the eligible routes before inference. With channel/auto or a fallback list, every eligible route must support the requested temperature. Use GET /v1/models?supported_parameters=temperature to discover the available models. Omit the field to use the provider default.
+
+## Check credit before a batch
+Call GET /v1/credits with workspace credentials. Read available_micro_gbp for funds available to reserve, held_micro_gbp for pending requests and settled_usage_micro_gbp for cumulative settled usage across the workspace. All three figures come from one database snapshot. A released hold contributes zero to usage. Top-up fees are recorded separately. Concurrent requests can change the available figure before a batch starts. Client keys receive HTTP 403 on this workspace-wide endpoint.
+
+## Stop at a delimiter
+Send "stop":"END_OF_RECORD" or an array of one to four non-empty strings to end generation at a delimiter. Choose a string distinct from the text you need in the answer. Passing "stop":null has the same effect as omitting the field, including when provider.require_parameters is true. Channel forwards this setting to its Google and Anthropic adapters and excludes routes that cannot apply it. Discover configured routes using GET /v1/models?supported_parameters=stop.
+
+## Return several function results in one turn
+When finish_reason is tool_calls, read every entry in choices[0].message.tool_calls. Append the assistant message once. For each permitted call, validate its arguments, execute the function in your application and append a message with role tool, the exact tool_call_id, and a string content. Match by ID even when two calls have the same function name.
+For example, if a stock lookup requests A17 and B24, the B24 result may arrive first. Both result orders are valid. Submit the follow-up after you have exactly one result per call. A missing result, a repeated ID or an intervening user message returns HTTP 400 before any credit reservation. The follow-up is one inference request with one receipt. To request one function at a time, send "parallel_tool_calls":false alongside your function definitions.
+
+## Populate a workspace model picker
+Send a workspace or client bearer key to GET /v1/models/user to list configured models permitted by the workspace provider rule. The endpoint accepts the same capability filters and price ordering as the public model directory. For example, /v1/models/user?supported_parameters=tools returns only permitted models that handle function calls. An empty provider allowlist produces an empty model list. Missing or invalid credentials return HTTP 401. Discovery creates no credit hold. Inference rechecks policy when a request arrives.
+For function calls, read tool_limits on the model record. Channel measures the complete tools array and the complete tool-history messages array separately, using the UTF-8 length of compact JSON. Roles, call IDs, arguments and JSON punctuation count. The 31-message history limit includes the leading instruction. Oversized tool histories are rejected before inference. See returning tool results (https://example.com/docs/api-reference#parallel-tools).
+
+## Create a text response
+POST {"model":"channel/auto","instructions":"Answer briefly.","input":"What measures wind speed?","max_output_tokens":64,"store":false} to /v1/responses with a client bearer key. Read the assistant text in output[0].content[0].text. Check the content type for a refusal and the response status for a truncated answer. Match the response ID to the client statement or generation receipt. Workspace policy, routing, credit holds and settlement follow the chat workflow. Send a string for a single question or an input array for a conversation. For a follow-up, include the earlier user message, the items from the previous output array, then the new user message. The gateway forwards the supplied history and bills each turn separately. User content may be a string or input_text parts. Assistant text output items can be replayed directly. The same alternating-turn and byte limits as text chat apply. Streaming and stored conversation IDs are unavailable here. For client functions, send tools entries with type:"function", name and parameters at the same level. When an output item has type function_call, validate its arguments and run the authorised function in your application. Append the output items to the original input, then append {"type":"function_call_output","call_id":"…","output":"…"} for each call. Use the provider call ID in call_id. The item ID identifies the output item itself. The follow-up has its own receipt.
+
+## Extract structured data with Responses
+Include "text":{"format":{"type":"json_schema","name":"seat_count","strict":true,"schema":{"type":"object","properties":{"seats":{"type":"integer"}},"required":["seats"],"additionalProperties":false}}} alongside your model and input. Channel applies the same schema limits and eligible-provider checks as chat completions. The JSON is returned as a string inside an output_text item. Check for a completed response and a text item before parsing. For a JSON object without a schema, use "text":{"format":{"type":"json_object"}} and instruct the model to return JSON.
+
+## Preview a Responses request
+POST the same body and client key to /v1/responses/preview before calling /v1/responses. For example, preview {"model":"channel/auto","input":"Return JSON with a seat count of seven.","temperature":0,"text":{"format":{"type":"json_object"}}}. Inspect routes for the eligible models and maximum_hold_micro_gbp for the maximum reservation. The preview checks workspace policy and payload limits without contacting a provider or reserving funds. A subsequent inference request rechecks routing and balance.
+
+## Fit a long conversation into a Responses request
+Add "plugins":[{"id":"context-compression"}] to a Responses request containing text history. Preview the same body at /v1/responses/preview and read messages_removed and retained_message_indices before sending it for inference. For text messages these positions start at zero. If you supply instructions, that instruction occupies position zero and the first input message occupies position one. Channel removes complete exchanges from the middle while retaining the leading instruction and final question. The earliest exchange can also be removed. If the final question still exceeds the remaining byte limit, the preview reports its original position in truncated_message_index. Compare original_message_bytes with forwarded_message_bytes to see how much of that message fits. Both count UTF-8 bytes. The forwarded count includes the five-byte omission marker [...]. If a removed turn contains evidence needed for the answer, revise the input before submitting. Tool-call histories retain their separate size limits and are never shortened by this plugin.
+
+## Preview an embedding batch
+Production availability, 10 December 2026. The public Worker returned HTTP 404 Unknown endpoint for this preview. The workflow below is available in the local build. The regular embeddings endpoint is billable.
+Send your embedding request body and client key to POST /v1/embeddings/preview. Channel validates the input, model, workspace access and requested provider restrictions. Use "provider":{"only":["openai"]} to pin the current embedding provider. An ignore list containing openai excludes it even if the same request also lists it in only. With no eligible provider the request returns HTTP 400 before dispatch. The response reports the input count, dimensions, encoding, provider, configured rates and the maximum credit hold a real call would require. Previewing neither forwards the text nor reserves that credit. On a successful batch, each data row has object set to embedding and a zero-based index into your input array. Channel returns rows in ascending index order for both float and base64 encoding. The receipt covers the whole batch. To generate vectors, submit the body to POST /v1/embeddings. Available credit and provider availability can change between calls.
+
+## Send a text request with the Messages API
+POST https://app.example.com/v1/messages accepts a Channel client key in x-api-key.
+POST the same payload to /v1/messages/preview with the same client key to see eligible routes and the maximum credit hold. The preview runs before credit reservation and provider dispatch.
+For explicit fallbacks, set model to the first model ID and put that same ID first in the models array, followed by alternatives in order. Provider restrictions apply to every candidate. Preview the same body to inspect the eligible order. A Channel provider object can restrict this Messages request by provider or token price.
+For example, use model channel/auto with provider.only set to ["openai"] and provider.max_price.completion set to 4.5 to allow at most US$4.50 per million output tokens. A candidate with no published rate for a requested ceiling is excluded. Discover models for this endpoint with GET /v1/models?endpoints=/v1/messages. Add supported_parameters=stream to require streaming; the current non-streaming Messages route returns an empty list for that combination.
+Choose a connected model, set max_tokens and send user or assistant messages. Each turn accepts a string or a list of text blocks. The top-level system field accepts a string or a non-empty list of plain text blocks. Channel joins system blocks in order with a blank line between them. Send up to two inline base64 PNG, JPEG or WebP images alongside a text question in the final user turn. Each image block has type image and a source object with type base64, media_type and data.
+Combined data URLs are limited to 1,400,000 characters. Replies are non-streaming text. Find tool-capable models by combining endpoints=/v1/messages and supported_parameters=tools in the models query. Declare each function with name, description and input_schema. To require a specific function, set tool_choice to an object with type tool and its name. When stop_reason is tool_use, inspect each tool_use block and validate its input in your application before running the named function.
+Append the assistant content to the conversation, then send a user turn containing one tool_result per call with the original tool_use_id. Its content can be a string or an ordered array of plain text blocks. Channel joins the block text exactly as supplied, so include any required spaces or line breaks in the text. Use automatic tool choice for the follow-up so the model can return a final answer. Each inference turn has its own Channel receipt.
+If the provider reaches the output limit or refuses the turn, Channel returns the available text, usage and receipt and omits the tool batch. Execute functions only after receiving a tool_use stop reason. If completed provider arguments cannot be decoded, Channel returns HTTP 502 with code invalid_provider_tool_call, billing_status settled and the receipt. The x-should-retry header is false. Check the receipt before resubmitting because a new inference request can incur another charge.
+
+```
+{
+  "model": "openai/gpt-5.4-mini",
+  "max_tokens": 32,
+  "messages": [
+    {
+      "role": "user",
+      "content": "What is three plus four?"
+    }
+  ]
+}
+```
+
+Channel implements the anthropic-version 2023-06-01 Messages format. Models that advertise /v1/messages include anthropic_version in their catalogue entry. Use that value for the anthropic-version request header. Omitting the header selects that format. Sending another value to /v1/messages or /v1/messages/preview returns HTTP 400 with invalid_request_error before a credit hold is created. On errors, read error.type for the category and error.message for the explanation. An invalid client key returns HTTP 401 with authentication_error. For provider failures, retain the request ID and billing_status when present. A pending balance after a provider disconnect carries x-should-retry: false. Use the request ID to check the statement while Channel reconciles the hold. Resubmitting creates another inference request. Read the answer from content[0].text and the token counts from usage.input_tokens and usage.output_tokens. Use channel.request to match the result to its billing receipt. Once a request has a billing reference, the Messages endpoint also returns it in the request-id HTTP header. Match that value to the statement entry when investigating a provider error. A stop_reason of max_tokens means the answer reached the output limit. Supply stop_sequences as an array of delimiters on models supporting the stop parameter. When Anthropic identifies a matched delimiter, stop_reason is stop_sequence and stop_sequence contains the reported delimiter. Providers reporting only a generic stop leave the delimiter null.
+
+## Search the chat model catalogue
+Look up a configured model by its qualified ID with GET /v1/model/openai/gpt-5.4-mini. Read data.id for the qualified ID, data.pricing for USD per token and data.links.details for the provider endpoint list. A mismatched provider or unknown model returns HTTP 404. Use /v1/models/user for workspace availability.
+Search chat models by a case-insensitive fragment of their qualified ID with GET /v1/models?q=gpt. Add providers=OpenAI,Google to restrict the results to either provider. The existing provider parameter also works. Use model_authors to filter on the author prefix of the qualified model ID. For example, model_authors=openai,anthropic matches either author. Combine this with providers to require both a matching author and an eligible hosting provider.
+Use GET /v1/models/user?region=uk to list models with explicitly configured UK processing coverage. The catalogue also accepts eu and us. Currently no Channel endpoint has declared processing coverage for these regions, so each regional search returns an empty list.
+For chat requests, send {"provider":{"region":"uk"}} to /v1/routing/preview or /v1/chat/completions. This permits only routes configured for that processing region, including every fallback. With no eligible route the gateway returns HTTP 400 before reserving credit or forwarding the prompt. This setting covers the inference provider. It gives no residency assurance for Channel ingress, logs or billing data. Applications requiring regional processing should stop when the list is empty.
+To save a regional routing preset, send {"slug":"uk-only","config":{"model":"channel/auto","provider":{"region":"uk"}}} to POST /v1/presets with workspace credentials. Check the HTTP status before using @preset/uk-only. If no route meets the region requirement, saving returns HTTP 400. A failed update leaves the previous configuration active under that slug.
+After an update, call GET /v1/presets?slug=uk-only with the workspace owner credential. Read data.config.provider.region to confirm the saved restriction. An unknown slug in the current workspace returns HTTP 404. Omit slug to list all presets in the workspace.
+Set config.max_tokens to an integer from 1 to 256 to cap the output of requests that use this preset. Omitting a request limit applies the saved value. Check max_completion_tokens on the routing preview to see the effective output ceiling after preset and request settings have been applied. The provider may finish earlier. Use the final receipt for actual usage. Clients can request a smaller limit using max_tokens or max_completion_tokens.
+A larger value returns HTTP 400 before inference. Direct requests that omit the preset follow the ordinary workspace rules.
+For a Responses integration, POST {"model":"@preset/brief","input":"Summarise the enquiry.","max_output_tokens":8} to /v1/responses/preview after saving a preset named brief. Read max_completion_tokens in the preview. Submit the same body to /v1/responses for inference. Before executing a returned function, check that the response and function_call item both have status completed. An output limit can interrupt a batch even when one argument string already parses as JSON.
+Inspect incomplete_details.reason and request a complete answer before executing the batch. Channel rejects follow-ups that replay a function_call explicitly marked incomplete or in_progress. In the resulting response, max_output_tokens reports the effective ceiling and usage.output_tokens reports the actual generated token count. Match channel.request to the statement for the settled charge.
+Omitting max_output_tokens inherits the preset ceiling, and an explicit value above the ceiling returns HTTP 400 before reserving credit.
+Use GET /v1/models/user?zdr=true to find permitted models with a configured zero-data-retention endpoint. An empty list means none qualify. Omit zdr to see the ordinary catalogue. To require the same condition during chat inference and fallback, include {"provider":{"zdr":true}} in each request or enforce it in the workspace policy. Page through filtered, sorted results using limit (1 to 1000) and offset (records to skip).
+For example, /v1/models?sort=pricing-low-to-high&amp;limit=1 returns the first model in price order. Omit both parameters to receive all matches. Supplying only offset returns up to 500 records. The count endpoint returns the full filtered count across pages.
+Use min_price and max_price for inclusive limits in USD per million uncached input tokens.
+For example, GET /v1/models?max_price=0.25 lists chat models whose input rate is at most $0.25 per million. Use min_output_price and max_output_price for inclusive limits in USD per million generated tokens. Combine max_price=0.25 with max_output_price=1.50 to restrict both sides of a text request. Embedding models have a zero completion rate and still incur input charges.
+To enforce both prices when sending a chat request, set provider.max_price.prompt and provider.max_price.completion in the request body. The same filters apply to /v1/models/user within workspace permissions and to /v1/models/count for the public count.
+
+## Create text embeddings
+To create an embeddings-only workspace, POST {"providers":["openai"],"models":["text-embedding-3-small"],"zdr":false,"tools":false} to /v1/guardrails/workspace using the workspace owner credential. This replaces the workspace policy and prevents its client keys from sending chat requests.
+Use GET /v1/routers/user to decide whether to offer automatic chat routing in your application. An embeddings-only workspace receives available=false and an empty models list for channel/auto. An available router has at least one configured, permitted chat model. Individual requests can impose further restrictions, and provider availability can change. For workspace-aware discovery, call GET /v1/models/user?output_modalities=embeddings with your client key.
+The public catalogue also accepts output_modalities=all to include both text and embedding models, or endpoints=/v1/embeddings to list embedding endpoints alone. GET /v1/embeddings/models returns configured embedding model IDs and prices in USD per token. Use an ID from data in the following request. POST /v1/embeddings with a Channel client bearer key. Supply text-embedding-3-small, one string or an array of up to 64 strings, and optionally dimensions from 1 to 1536 (default 1536).
+Set encoding_format to float (default) for a JSON array or base64 for little-endian float32 bytes. Both formats use the same token price. Channel accepts up to 32,768 UTF-8 input bytes per request. Read limits.max_inputs, limits.max_input_bytes and limits.max_dimensions from the embedding model record before batching. Count the combined UTF-8 bytes of the input strings. The provider also applies its token limits. Match each data entry to its input by index.
+Input usage is billed at US$0.02 per million tokens. Use channel.request to locate the charge on the client statement.
+
+```
+{
+  "model": "text-embedding-3-small",
+  "input": [
+    "delivery schedule",
+    "invoice total"
+  ],
+  "dimensions": 8
+}
+```
+
+
+### Match a vector batch to its GBP charge
+Run this example with Node.js and a client key in CHANNEL_API_KEY. It makes one paid embedding request, then reads the current UTC month’s statement with the same key. For an older receipt, append ?month=YYYY-MM to the statement URL. The amount printed is the settled GBP charge for this request.
+
+```
+const headers = { Authorization: "Bearer " + process.env.CHANNEL_API_KEY };
+const base = "https://app.example.com/v1";
+const response = await fetch(base + "/embeddings", {
+  method: "POST",
+  headers: { ...headers, "Content-Type": "application/json" },
+  body: JSON.stringify({ model: "text-embedding-3-small", input: ["delivery schedule", "invoice total"], dimensions: 8 })
+});
+if (!response.ok) throw new Error("Embedding request failed: HTTP " + response.status);
+const result = await response.json();
+const statement = await fetch(base + "/statement", { headers });
+if (!statement.ok) throw new Error("Statement lookup failed: HTTP " + statement.status);
+const { requests } = await statement.json();
+const row = requests.find(item => item.request === result.channel.request);
+if (!row || row.micro_gbp !== result.channel.micro_gbp) throw new Error("Check the statement month and receipt");
+console.log(result.data.length, "vectors,", result.usage.prompt_tokens, "input tokens,", "GBP", (row.micro_gbp / 1e6).toFixed(6));
+```
+
+
+## Find Responses models with an output limit
+Use GET /v1/models?endpoints=/v1/responses&supported_parameters=max_output_tokens to find models that accept a Responses output budget. Send the chosen model ID and max_output_tokens to the Responses endpoint. Requiring stop for Responses returns an empty list because the endpoint rejects that field. For Messages, query endpoints=/v1/messages&supported_parameters=stop_sequences.
+
+## Combine opening instructions in Responses
+Use instructions for a system instruction that applies to this request. Additional opening system messages are joined in order with a blank line between them. For a developer instruction, omit instructions and place one or more developer messages at the start of input. Channel returns a validation error if you mix system and developer roles or insert either after conversation turns have begun. The same rules apply when replaying function calls and results.
+Include the instructions again for each stateless follow-up.
+
+## Read reasoning token usage in Responses
+When the provider reports reasoning tokens, Channel includes the count in usage.output_tokens_details.reasoning_tokens. These tokens are already included in usage.output_tokens. For example, 2 input tokens and 6 output tokens, including 4 reasoning tokens, give 8 total tokens. A reported zero appears as 0. An absent breakdown means the provider supplied no count. Use the Channel receipt for the GBP charge.
+
+## Find chat routes by input size
+Measure the combined text of your ordinary chat messages in UTF-8 bytes. In JavaScript, new TextEncoder().encode(text).length measures one string. To find routes with room for 4,096 bytes before compression, request GET /v1/models?min_content_bytes=4096. For workloads that reuse prompts, max_cached_input_price selects models with a published cache-read rate at or below your ceiling in USD per million cached input tokens. Use max_price alongside it to cap the ordinary input rate when the cache misses. To require a reply budget as well, append &min_completion_tokens=256. Embedding models have no completion budget and are excluded when this filter is supplied. Supply one non-negative whole number. The filter uses the gateway limit published in limits.max_content_bytes. Provider context windows use tokens, a different unit. Turn counts, image limits and tool-history limits still apply. Embedding routes have separate input limits and are excluded by this filter.
+
+## Validate Messages history fields
+Send each Messages turn with role and content. For an assistant tool_use block, send type, id, name and input. Put your own tracking metadata in your application. An unsupported field on a turn or tool_use block produces a request validation error naming the field. For example, cache_control on a tool_use block is unsupported. Removing the field allows normal validation to continue.
+
+## Report a failed tool through Messages
+Return a tool_result block in a user message. Set is_error to true when the application lookup failed and include the original tool_use_id. For example:
+
+```
+{"type":"tool_result","tool_use_id":"stock_1","is_error":true,"content":"Stock service unavailable"}
+```
+
+Channel forwards the failure flag to Claude. On an OpenAI route, the tool message contains a JSON string with is_error and content. False or omitted means the original result text is passed through. Send a JSON boolean for the flag. For a tool that returns no data, send a tool_result with its tool_use_id and omit content. Channel records an empty result for that call. Omitting the entire result leaves the call outstanding.
+A failed application lookup is part of the conversation and a subsequent inference request has its own receipt.
+
+## Require a processing region for embeddings
+Set provider.region to uk, eu or us in the JSON body for POST /v1/embeddings/preview or POST /v1/embeddings. The current embedding route declares no processing region. Both endpoints therefore return HTTP 400 for any of these requirements before reserving credit or sending the input upstream. An invalid region produces a separate validation error. To check eligibility without supplying document text, use GET /v1/embeddings/models?region=uk.
+Keep the region requirement on the actual request as well.
+
+## List keys and update their expiry
+Send a workspace management key to GET /v1/keys?offset=10 to skip the first ten client keys in client-name and key-ID order. Omitting the offset starts at zero. An offset beyond the last key returns an empty list. Supply one non-negative integer.
+Send PATCH /v1/keys/{id} with {"days":7} to set an existing key to expire seven days from now. Choose 1 to 365 days. An unknown or expired key returns 404. Client-scoped keys cannot manage keys.
+
+https://example.com/docs/client-sdks
+# Client libraries
+OpenRouter documents direct API, client SDK and Agent SDK paths. Channel has no proprietary client package or Agent SDK: use the OpenAI-compatible SDK or HTTP client only for the request shapes documented here, and keep agent loops and tool execution in your application. The quickstarts use the same HTTPS contract, read CHANNEL_API_KEY and print a receipt suitable for reconciliation. For Responses clients, set store:false, send full conversation input each turn, and do not use previous_response_id. See the Responses contract (https://example.com/docs/api-reference#responses) before selecting an SDK method.
+
+## TypeScript SDK
+Use the OpenAI Node package with baseURL: "https://app.example.com/v1" and a Channel client key. Call chat.completions.create. The example sets maxRetries: 0 so a transport failure cannot silently resubmit a billable request. If Channel returns a request ID, look up its receipt before deciding whether to retry. The Channel-specific channel field is present in the JSON response and needs a type declaration when accessed from TypeScript.TypeScript SDK setup and source (https://example.com/docs/quickstart?lang=TypeScript%20SDK#request)
+
+
+## TypeScript fetch
+Use server-side fetch for direct access to the HTTP status, error body and Channel receipt. Keep the bearer key on the server. Check response.ok before reading the first choice, since a rejected request has an error body instead of choices.TypeScript fetch setup and source (https://example.com/docs/quickstart?lang=TypeScript%20%28fetch%29#request)
+
+
+## cURL
+The example allows 10 seconds to connect and 90 seconds for the whole call. An HTTP error returns exit code 22 and keeps the JSON error body on standard output. A timeout returns exit code 28. Check the client statement before repeating a timed-out POST, since the provider may already have accepted it.
+The command uses POSIX shell quoting and reads the key from the environment. --fail-with-body preserves Channel’s diagnostic response while giving the shell a failure exit code. The successful response includes the answer and receipt in one JSON object.cURL command (https://example.com/docs/quickstart?lang=cURL#request)
+
+
+## Go
+The standard-library example sets a timeout on the HTTP client, closes the response body and prints the full JSON response. Check the HTTP status even when client.Do returns a nil error. In a service, reuse the client and attach the caller’s context to each request so cancellation propagates.Go setup and source (https://example.com/docs/quickstart?lang=Go#request)
+
+
+## Rust
+Use blocking Reqwest with JSON support and Serde JSON for the response. Capture HTTP status before consuming the body. In a long-running server, reuse the client so connections can be pooled. Move blocking work off an async executor or use an async client in your own integration.Rust setup and source (https://example.com/docs/quickstart?lang=Rust#request)
+
+
+## Python
+The example uses urllib and json from the standard library. Encode the payload before setting the bearer and JSON headers. Set an explicit user-agent and timeout. On HTTPError, read the body once for the gateway’s diagnostic message.Python setup and source (https://example.com/docs/quickstart?lang=Python#request)
+
+
+## C++
+Build a C++17 executable with CMake, cpr and nlohmann-json. Use the same architecture for the executable and installed libraries. On Windows select the vcpkg toolchain when configuring and run the executable from the Release output directory with its runtime DLLs.C++ setup, source and CMake (https://example.com/docs/quickstart?lang=C%2B%2B#request)
+
+
+## Runnable source examples
+These small examples use the Channel HTTP contract directly. Each reads CHANNEL_API_KEY, checks HTTP failure, avoids printing the secret, and prints the model answer and receipt. They are examples, not maintained native SDK packages. Do not automatically retry a timed-out paid POST; inspect its request ID or statement first.
+TypeScript fetch source (https://example.com/docs/examples/channel-chat.ts) — run with Node.js 22+ and npx tsx channel-chat.ts.
+Python source (https://example.com/docs/examples/channel-chat.py) — run with Python 3.10+ and python channel-chat.py; it uses only the standard library.
+Go source (https://example.com/docs/examples/channel-chat.go) — run with Go 1.21+ and go run channel-chat.go; it uses only the standard library.
+Rust source (https://example.com/docs/examples/channel-chat.rs) — add reqwest with blocking, JSON and rustls features plus serde_json; build as a binary crate.
+C++17 source (https://example.com/docs/examples/channel-chat.cpp) — requires libcurl and nlohmann/json; link libcurl with your platform toolchain.
+POSIX shell source (https://example.com/docs/examples/channel-chat.sh) — requires cURL and jq; run with sh channel-chat.sh.
+In PowerShell, set the key for the current terminal with $env:CHANNEL_API_KEY = 'your-client-key'. In POSIX shell, use export CHANNEL_API_KEY='your-client-key'. Keep it out of source files and shell history where possible.
+
+
+## OpenAI compatibility
+Channel accepts a subset of the Chat Completions wire format. Configure the base URL including /v1. Clients that default to /responses, streaming or function tools need different settings. An HTTP 200 does not establish support for extra fields your SDK sends.
+
+## Read a Claude stream in Python
+Install the openai Python package. Set CHANNEL_API_KEY to a Channel client key and CHANNEL_MODEL to an eligible Anthropic model ID from the workspace catalogue. This example prints text as it arrives, then prints the request ID and settled cost in pounds.
+
+```
+import os
+from decimal import Decimal
+from openai import OpenAI
+
+client = OpenAI(base_url="https://app.example.com/v1", api_key=os.environ["CHANNEL_API_KEY"], max_retries=0)
+receipt = None
+with client.chat.completions.create(
+    model=os.environ["CHANNEL_MODEL"],
+    messages=[{"role": "user", "content": "Name a planet, then write END."}],
+    stop=["END"], stream=True,
+) as stream:
+    request_id = stream.response.headers.get("X-Channel-Request-Id")
+    if request_id:
+        print("Statement request:", request_id, flush=True)
+    for chunk in stream:
+        for choice in chunk.choices:
+            print(choice.delta.content or "", end="", flush=True)
+            if choice.finish_reason:
+                print("\nFinish:", choice.finish_reason,
+                      getattr(choice, "native_finish_reason", None),
+                      getattr(choice, "native_stop_sequence", None))
+        if getattr(chunk, "channel", None):
+            receipt = chunk.channel
+
+if receipt is None:
+    raise RuntimeError(f"Missing receipt for {request_id}. Check the client statement before retrying.")
+print(receipt["request"], "GBP", Decimal(receipt["micro_gbp"]) / 1_000_000)
+```
+
+A matched stop sequence indicates the requested boundary was reached. A length finish with native reason model_context_window_exceeded means the text may be partial. Continue reading past the finish event to receive the billing receipt.
+
+## Embed two documents with Python
+Set CHANNEL_API_KEY to your client key. The SDK decodes each vector into numbers when you omit encoding_format. Use the returned index to associate each vector with the original document.
+
+```
+import os
+from decimal import Decimal
+from openai import OpenAI
+
+client = OpenAI(base_url="https://app.example.com/v1", api_key=os.environ["CHANNEL_API_KEY"], max_retries=0)
+documents = ["Invoice payment terms", "Hardware installation guide"]
+batch = client.embeddings.create(model="text-embedding-3-small", input=documents, dimensions=2)
+for row in batch.data:
+    print(documents[row.index], row.embedding)
+print(batch.channel["request"], "GBP", Decimal(batch.channel["micro_gbp"]) / 1_000_000)
+```
+
+Two dimensions keep the printed example short. Choose a dimension supported by your model that matches your vector index. The receipt covers both documents.
+
+https://example.com/docs/agents
+# Agents and tools
+Channel can supply a text-generation step in an application you control. There is currently no Channel Agent SDK or hosted tool executor. OpenRouter's Agent SDK is a separate client-side orchestration library; its tool loop, conversation management and model-call behaviour are not supplied by Channel. An application may use its own agent framework with Channel's documented Responses or Chat Completions requests, but must execute and validate tools itself and account for each model call separately.
+
+## Application-controlled workflow
+Validate the user’s task locally and collect the minimum relevant context.
+Build a text conversation within the combined byte limit. Keep earlier conversation state in your application.
+Call Channel and check the HTTP status. Read the answer and save the receipt before any follow-up.
+If an application action is needed, validate its arguments and permissions in your own code. Treat generated text as untrusted input.
+Cap steps and spend in the application. Each additional model call creates its own receipt.
+
+
+## Compatibility boundaries
+Channel supports client-defined function tools on the OpenAI and Anthropic routes. Each inference turn has its own receipt. OpenAI and Claude chat routes support streamed function calls (https://example.com/docs/api-reference#streaming-chat). The client runs the function and returns its result.
+
+## Handling an uncertain outcome
+If an agent times out after submitting a request, the upstream model may already have run. Record available IDs and inspect the client statement before deciding to resubmit. Avoid unbounded automatic retries on paid requests.
+
+## Client tools and read-only lookups
+In a function-calling API, the application describes a function and its arguments. The model can request a call. The application checks permissions, runs the function and sends back a result with the matching call ID. Send a function definition in tools and optionally set tool_choice to required. Read choices[0].message.tool_calls, validate the arguments and execute each permitted lookup. Append the entire assistant message, then append one {"role":"tool","tool_call_id":"…","content":"…"} message per call. Submit the resulting history for the final answer. Tool histories can contain up to 31 messages and 4,096 serialised UTF-8 bytes.
+
+For example, to answer “When will order A17 arrive?”, have your application verify the caller can access A17 and read the delivery record. If the record says “Estimated delivery 12 June”, send this single message to Channel:
+
+
+```
+{"model":"gpt-5.4-mini","messages":[{"role":"user","content":"Answer the delivery question using this record. Order A17: estimated delivery 12 June. Keep the date qualified as an estimate."}]}
+```
+
+
+If the delivery date is the only information needed, the application can display the record directly and skip the paid inference call.
+
+
+## Run a two-turn stock lookup
+Download the stock lookup example (https://example.com/docs/stock-lookup.mjs). With Node.js 22 or later and CHANNEL_API_KEY set in your terminal, run node stock-lookup.mjs. The example asks for A17, checks the requested function and stock code, and reads 37 from a synthetic inventory. The second request sends that result with its call ID. A successful run prints two receipts and the final quantity. Each request uses workspace credit. For a model that requests several stock codes at once, see return several function results in one turn (https://example.com/docs/api-reference#parallel-tools).
+
+## Server tools and execution
+A hosted tool lets a gateway or provider perform work during generation, such as fetching a page, searching the web or consulting another model. Channel exposes no server-tool registry, execution controls or tool-usage receipt. For a question about a current document, retrieve it in your application and pass the relevant excerpt within the 4,096-byte limit. The upstream model receives that excerpt.
+
+
+## Plugins and migration behaviour
+Plugins can change how a gateway processes a request, for example by extracting text from a PDF. Channel supports an opt-in context-compression plugin for text history. PDF extraction and workspace plugin defaults are unavailable. Extract the text before sending the question. Chat and routing preview return HTTP 400 for invalid tool settings or an unknown plugin before reserving funds. Execute a required lookup in your application and submit its result as a text message. Record the lookup result in your application and use Channel’s request ID to link it to the inference receipt.
+
+## Recover an incomplete parallel tool turn
+When a result is missing, Channel returns HTTP 400 with code missing_tool_results and an array named missing_tool_call_ids. Look up each ID in your execution log. Append its saved result before the next user turn. For Responses clients, send the original input, completed function_call items and their function_call_output items in the next input array. A function_call_output accepts a string or a non-empty array of input_text blocks. Channel joins the blocks in order with a newline between each pair. For example, [{"type":"input_text","text":"Quantity"},{"type":"input_text","text":"7"}] delivers two lines to the model. If you include a status on a function result, use completed after your tool finishes. Channel rejects incomplete results and previous_response_id before billing. Check whether a tool with side effects already ran before invoking it again. For tool_history_limit, reduce the history or enable compression. For tool_turn_too_large, shorten the current turn or initial instruction.
+
+## Choose a provider for a tool conversation
+To select one declared function, Responses accepts "tool_choice":{"type":"function","name":"stock"}. Chat Completions accepts "tool_choice":{"type":"function","function":{"name":"stock"}}. Set parallel_tool_calls at the top level. On the Messages endpoint, put "strict":true alongside the tool name and input_schema to forward a strict function definition. Supply a JSON boolean. The provider validates support for the submitted schema. A misplaced setting inside either named choice returns HTTP 400.
+Query GET /v1/models/user?supported_parameters=tools with the client key. Use a returned model ID or send channel/auto. Channel checks tool support on the first request and again when you send a tool result, even if the follow-up omits the tool definitions. The current Gemini adapter handles text and images. A request pinned to that adapter with function tools or a prior function call receives HTTP 400 before credit is reserved. Preview an automatic route with the same history to see which eligible providers can handle the next turn.
+
+## When to execute a streamed function call
+For Chat Completions, collect delta.tool_calls by call index. Save each call’s ID and function name, then append its argument fragments in order. A stock lookup might arrive as {"quantity": followed by 7}. Parallel calls have separate indexes and buffers.
+Wait for finish_reason: "tool_calls" and the successful final Channel receipt before executing a function. Parse each complete argument string as JSON, validate it against the function schema and return the result with its original call ID. If the stream ends with partial arguments or a pending billing status, discard the unfinished calls and use the request ID to check the statement before retrying. A billing receipt records inference usage. Your application records whether it executed the function.
+
+## Handle a missing stock record
+A stock lookup can finish successfully and still find no record. Preserve that distinction when returning the result to the model. In the following Chat Completions example, call is a validated stock function call, sku is its validated argument, and stock is a Map of authorised records.
+
+```
+const outcome = stock.has(sku)
+  ? { ok: true, units: stock.get(sku) }
+  : { ok: false, code: "unknown_sku", message: "Ask the user to check the stock code." };
+const result = {
+  role: "tool",
+  tool_call_id: call.id,
+  content: JSON.stringify(outcome)
+};
+```
+
+Append the original assistant message and result to the conversation. For an unknown code, the next reply should ask for a correction. A known code with zero units is a valid stock count. If the stock service times out, return a distinct error such as stock_service_unavailable. Keep exception traces and credentials inside your application. Each follow-up inference has its own receipt.
+
+## Runnable stock lookup
+stock-lookup.mjs
+```javascript
+const token = process.env.CHANNEL_API_KEY;
+if (!token) throw new Error('Set CHANNEL_API_KEY before running this example.');
+
+async function chat(body) {
+  const response = await fetch('https://app.example.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'channel/auto', ...body })
+  });
+  const reply = await response.json();
+  if (!response.ok) throw new Error(JSON.stringify(reply));
+  console.log('Receipt', reply.channel.request, 'micro-GBP', reply.channel.micro_gbp);
+  return reply.choices[0];
+}
+
+const question = { role: 'user', content: 'Look up stock for A17. Reply with the quantity only.' };
+const first = await chat({
+  messages: [question],
+  tools: [{ type: 'function', function: {
+    name: 'stock',
+    description: 'Look up units available for a stock code.',
+    parameters: {
+      type: 'object', properties: { sku: { type: 'string' } },
+      required: ['sku'], additionalProperties: false
+    }
+  }}],
+  tool_choice: 'required',
+  parallel_tool_calls: false
+});
+if (first?.finish_reason !== 'tool_calls') throw new Error('Expected a completed tool call');
+const assistant = first.message;
+const calls = assistant?.tool_calls;
+if (calls?.length !== 1 || calls[0]?.type !== 'function' || calls[0].function?.name !== 'stock' ||
+    typeof calls[0].id !== 'string' || !calls[0].id.trim()) throw new Error('Unexpected tool call');
+const args = JSON.parse(calls[0].function.arguments);
+if (args?.sku !== 'A17' || Object.keys(args).length !== 1) throw new Error('Unexpected stock code');
+
+const stock = new Map([['A17', 37]]);
+const result = { role: 'tool', tool_call_id: calls[0].id, content: String(stock.get(args.sku)) };
+const answer = await chat({ messages: [question, assistant, result] });
+if (answer?.finish_reason !== 'stop' || typeof answer.message?.content !== 'string' ||
+    !answer.message.content.trim()) throw new Error('Expected a complete text answer');
+console.log(answer.message.content);
+
+```
+
+https://example.com/docs/cookbook
+# Cookbook
+
+## Match one answer to a charge
+The Python quickstart leaves the chat response in data. Use its completion ID to retrieve the receipt, then open the statement for the UTC month when the charge settled. This works even if you look up a December call in January.
+
+```
+from urllib.parse import urlencode
+
+def channel_get(path, **params):
+    url = "https://app.example.com/v1/" + path + "?" + urlencode(params)
+    req = Request(url, headers={
+        "Authorization": "Bearer " + os.environ["CHANNEL_API_KEY"],
+        "User-Agent": "Channel-Quickstart/1.0"})
+    with urlopen(req, timeout=90) as response:
+        return json.load(response)
+
+receipt = channel_get("generation", id=data["id"])["data"]
+assert receipt["status"] == "settled"
+month = receipt["settled_at"][:7]
+statement = channel_get("statement", month=month)
+row = next(r for r in statement["requests"] if r["request"] == receipt["id"])
+for field in ("micro_gbp", "usd_nano", "micro_eur"):
+    assert row[field] == receipt[field] == data["channel"][field], field
+```
+
+
+
+## Convert amounts for display
+For new receipts, divide usd_nano by 10⁹ and both micro_gbp and micro_eur by 10⁶. Preserve the integers for comparisons. EUR is a reference equivalent at settlement. An older row can have null EUR fields; display “unavailable” rather than substituting today’s FX.
+
+
+## Allocate monthly client costs
+Sum settled GBP amounts for the relevant UTC month. Group by client before rounding to display precision. Show the fee paid on the funding receipt separately. For £20 of credit, a 4.5% top-up fee is £0.90 and the card total would be £20.90. Request-level usage spends the £20 credit.
+
+
+## Diagnose a rejected integration
+A 400 usually means the model ID or message shape needs attention. A 401 calls for checking the client credential; a 403 can also originate at the edge before the gateway returns JSON. A 402 concerns the workspace’s available credit. For a 502, preserve the request ID for investigation. A client workspace balance and a provider’s upstream balance are separate.
+
+## Extract a count with a fallback
+Use the same object schema across both eligible models. Send this body to POST /v1/chat/completions with a client key:
+
+```
+{"models":["gpt-5.4-mini","gemini-3.1-flash-lite"],"messages":[{"role":"user","content":"The room contains seven seats. Extract the count."}],"response_format":{"type":"json_schema","json_schema":{"name":"seat_count","strict":true,"schema":{"type":"object","properties":{"seats":{"type":"integer"}},"required":["seats"],"additionalProperties":false}}}}
+```
+
+Check the finish reason before consuming a structured answer. HTTP 200 can carry a partial reply. This Python fragment uses the decoded response in data from the quickstart.
+
+```
+choice = data["choices"][0]
+message = choice["message"]
+reason = choice.get("finish_reason")
+if reason != "stop" or message.get("refusal"):
+    raise ValueError(f"Extraction incomplete ({reason}). Receipt {data['channel']['request']}")
+record = json.loads(message["content"])
+if type(record) is not dict or set(record) != {"seats"} or type(record["seats"]) is not int:
+    raise ValueError("Expected one integer field named seats")
+print(record["seats"])
+```
+
+If the finish reason is length, shorten the requested output or raise the output limit within the route’s published maximum. Retain the receipt when extraction fails. A fresh submission can incur a second charge. If the first provider rate-limits the request, Channel sends the schema to the next eligible route. Check channel.attempts for the sequence and use channel.request to find the single receipt. If the first connection drops with billing uncertain, Channel stops and reconciles the hold.
+
+## Reconcile a streamed chat response
+Send a Chat Completions request with stream: true. Save the X-Channel-Request-Id response header before reading the body. An HTTP 200 opens the stream. Settlement can still fail after the first text arrives.
+Read complete server-sent events across network chunks. Display choices[0].delta.content as it arrives. A model finish reason marks the end of generated content. Continue reading for the receipt.
+On success, the final JSON event has an empty choices array and a channel receipt. Match channel.request to the saved request ID. Divide channel.micro_gbp by 1,000,000 for the settled GBP amount. With stream_options.include_usage: false, the receipt is still present.
+Handle an event containing error before treating [DONE] as success. If the connection closes without a receipt, use the saved request ID to check the client statement. A fresh submission can incur another charge.
+
+## Look up an interrupted request
+Use the request ID from the error body or the X-Channel-Request-Id response header. Call GET /v1/generation?id=REQUEST_ID with the same client key. This lookup works across statement months and sends no inference request.
+ | data.status | What to read
+ | pending | held_micro_gbp is the reserved credit. micro_gbp is null while settlement is outstanding.
+ | released | The hold has returned to available credit. Both held_micro_gbp and micro_gbp are zero.
+ | settled | micro_gbp is the final charge. Match data.id to the client statement.
+For a workspace usage report, call GET /v1/activity?group_by=model with workspace credentials, or use group_by=app to group by the application title. Use group_by=provider for a breakdown by serving_provider. Older settled records without a recorded provider appear together under null so their charges remain in the total. Add the client query parameter to limit usage and the started flag to one client. For example, GET /v1/activity?group_by=provider&client=demo groups usage for demo by provider. The wallet balance is shared across the workspace. Each usage row covers one day, client and grouping value. requests counts settled usage records and spend is in micro-GBP. If a first provider rejects a call and a second serves it, the activity report counts one request against the serving model. Inspect the receipt for the individual attempts. Read serving_provider on a generation lookup or statement row to identify the provider whose attempt completed. A blank CSV cell or JSON null means no serving provider was recorded, including interrupted requests and older receipts without a routing record. When reconciling monthly statements in JSON or CSV, use status to identify settled usage and sum micro_gbp for the actual GBP charge in millionths. The JSON statement exposes total_micro_gbp for charges and total_held_micro_gbp for pending holds on the returned rows. Both totals cover the selected client and UTC month. For the same scope, total_usd_nano sums settled USD amounts in billionths of a dollar. total_micro_eur sums the EUR amounts recorded at settlement in millionths of a euro. A null EUR total means at least one settled row lacks its historical EUR conversion. A month with no settled requests returns zero for both totals. Only GBP is debited. The workspace credit balance can include other clients and requests still in flight. A pending charge is null in JSON and blank in CSV. For example, a pending hold of 10,000 micro-GBP reserves one penny. Recheck the same ID after reconciliation. An HTTP 404 means the current credentials could not locate the request and does not establish that a different client incurred no charge.
+
+## Choose a model for invoice extraction
+If your application needs a JSON schema, discover eligible models before sending the invoice. Use the workspace-scoped catalogue with the same credentials you will use for inference.
+
+```
+GET /v1/models/user?endpoints=/v1/chat/completions&input_modalities=text&response_format=json_schema&max_price=3&max_output_price=15&sort=pricing-low-to-high
+Authorization: Bearer YOUR_CHANNEL_KEY
+```
+
+In this example the input ceiling is $3 per million tokens and the output ceiling is $15 per million. Both filters must pass. Read the first result’s qualified_id and pass it as the model in your chat request. The ordering uses the sum of the two published token rates. For long invoices with short answers, compare each model’s prompt and completion rates against your expected token counts to estimate the cheapest request.
+If data is empty, report that the workspace has no eligible route at those ceilings. For a photograph of an invoice, use input_modalities=text,image to require both capabilities. A successful catalogue lookup establishes eligibility. The generation receipt supplies the actual charge.
+
+## Find a Messages model with stop sequences
+Call GET /v1/models/user?endpoints=/v1/messages&supported_parameters=stop_sequences with your client key. The catalogue lists this capability as stop. When sending the Messages request, use the native field, for example "stop_sequences":["END_OF_RECORD"]. A Messages catalogue query requiring streaming currently returns an empty list.
+
+## Detect an unfinished answer
+For a Claude request through POST /v1/responses, inspect the top-level status before treating the output as final. Channel reports incomplete when Claude pauses a turn or exhausts its context window. The returned message also has incomplete status and can contain partial text. Channel exposes the provider-specific values pause_turn and model_context_window_exceeded in incomplete_details.reason. Clients using strict enums should allow these extensions. Through POST /v1/messages, read the same values in stop_reason.
+
+## Find a request after the connection drops before headers arrive
+Record the client, UTC time, model and application title when you submit a request. If you have a Channel request ID or a provider completion ID, use the generation lookup directly. If both are missing, a workspace owner can list recent attempts for the client:
+
+```
+GET /v1/logs?client=demo&days=1&limit=50
+Authorization: Bearer YOUR_WORKSPACE_KEY
+```
+
+Match recorded_at and client first. The model and app fields can help identify a settled call. A pending entry may have neither field. Each log entry has a request ID that you can inspect with GET /v1/generation?id=REQUEST_ID. To retrieve older entries, pass the returned next_cursor as cursor and retain the same client and date range.
+If multiple requests fit the same details, keep their IDs for reconciliation. A missing log entry on the first lookup is inconclusive because the original request may still be in flight. Resubmitting creates a separate request and can incur a second charge.
+
+## Read the receipt for a blocked Gemini prompt
+A prompt can finish with content_filter and no answer text. The native_finish_reason field gives the provider reason, such as SAFETY. With complete usage figures, inspect the receipt for the settled cost, which may include input tokens. When usage is missing, Channel keeps the credit hold pending and stops fallback. For streaming, read past the finish event for either the receipt or an error with billing_status and request. Look up that request with GET /v1/generation before deciding whether to retry. While pending, micro_gbp is null and held_micro_gbp shows the reserved amount.
+
+## Find text and embedding models in one call
+A search application may need one model to index documents and another to write answers. Request both output types, then select each model by endpoint. The default model list shows text outputs. Discovery consumes no workspace credit.
+
+```
+$url = 'https://app.example.com/v1/models?output_modalities=text,embeddings&strict=true'
+$models = (Invoke-RestMethod -Uri $url).data
+$models | Where-Object { $_.endpoints -contains '/v1/embeddings' } | Select-Object id, owned_by
+$models | Where-Object { $_.endpoints -contains '/v1/chat/completions' } | Select-Object id, owned_by
+```
+
+The output filter matches either requested modality. With input_modalities every requested input type must be supported. An empty result means the catalogue has no matching entry.
+
+## Return two tool results to Responses
+A stock lookup may request two offices in one response. Keep the original input and the entire response.output array. Match each result to the function call's call_id, even if the second office replies first. The output item's own id identifies a different object.
+
+```
+// first is the parsed Responses reply. originalInput is the original message array.
+const calls = first.output.filter(item => item.type === "function_call");
+if (!calls.length || calls.some(call => call.status !== "completed")) {
+  throw new Error("Expected completed tool calls");
+}
+const stock = new Map([["York", 3], ["Bath", 5]]);
+const results = calls.map(call => {
+  if (call.name !== "stock") throw new Error("Unknown tool");
+  const { city } = JSON.parse(call.arguments);
+  if (!stock.has(city)) throw new Error("Unknown office");
+  return { type: "function_call_output", call_id: call.call_id,
+    output: JSON.stringify({ city, units: stock.get(city) }) };
+});
+const followUp = { model: first.model, input: [...originalInput, ...first.output, ...results] };
+```
+
+Send followUp as JSON to POST /v1/responses with the same client key. Each outstanding call needs one result. If one lookup is still running, wait for it before submitting. The second request has its own usage receipt.
+
+## Trace a fallback in a client statement CSV
+Download the client statement for the UTC settlement month with format=csv. In PowerShell, read the file with Import-Csv so quoted JSON stays in one column. Select a settled request with several attempts and compare the final served attempt with serving_provider.
+
+```
+$rows = Import-Csv ./channel-statement.csv
+foreach ($row in $rows) {
+    if ($row.status -ne 'settled' -or !$row.routing_attempts) { continue }
+    $attempts = @($row.routing_attempts | ConvertFrom-Json)
+    if ($attempts.Count -lt 2) { continue }
+    [pscustomobject]@{
+        Request = $row.request
+        Attempts = $attempts.Count
+        FinalOutcome = $attempts[-1].outcome
+        FinalProvider = $attempts[-1].provider
+        StatementProvider = $row.serving_provider
+        GBP = [decimal]$row.micro_gbp / 1000000
+    }
+}
+```
+
+The amount belongs to the settled request. Count it once when totalling spend. An older row with no routing history still contributes its recorded charge, although its provider sequence cannot be reconstructed from this export.
+
+## Ask Channel to read the clock
+Send the following body to POST /v1/chat/completions using your Channel client key. List hosted tools with GET /v1/tools. Read GET /v1/tools/datetime for supported endpoints, streaming restrictions and timezone options. Both discovery requests are public and consume no credit. Look for openrouter:datetime under supported_hosted_tools in GET /v1/models. Filter directly with GET /v1/models?supported_hosted_tools=openrouter%3Adatetime. The same filter works on the model count and workspace catalogue endpoints. Choose a listed model and send datetime as the only tool in a non-streaming request. The optional timezone accepts an IANA name and defaults to UTC.
+
+```
+{"model":"channel/auto","messages":[{"role":"user","content":"What time is it in London right now?"}],"tools":[{"type":"openrouter:datetime","parameters":{"timezone":"Europe/London"}}]}
+```
+
+In a preview, hosted_tool.max_billable_model_calls gives the maximum number of separately billed model calls. The displayed hold applies per model call. If the first answer uses the clock, the follow-up needs its own available credit. If the model requests the clock, Channel supplies the timestamp and calls the model again for the answer. Read the answer from choices[0].message.content. Sum micro_gbp across tool_receipts for the settled cost of the two calls. The final channel.request also appears in that list, so count its receipt once. When the model answers directly, read its single channel receipt.
+If the second call fails, look for failed_stage equal to datetime_followup. The initial receipt remains chargeable. Where present, billing_status describes the follow-up. Respect x-should-retry: false to avoid repeating a paid call.
+
+## Read the clock through the Responses API
+Send this JSON to POST /v1/responses with your Channel client key. The same body works at POST /v1/responses/preview to inspect the eligible routes before inference.
+
+```
+{"model":"channel/auto","input":"What time is it in London?","tools":[{"type":"openrouter:datetime","parameters":{"timezone":"Europe/London"}}]}
+```
+
+Read the answer from an output_text block inside a message in output. When the model uses the clock, the top-level tool_receipts array contains each settled model call. Count each receipt once. Use datetime as the sole tool and omit streaming.
+
+## Read the clock through Anthropic Messages
+Send this body to POST /v1/messages with your Channel client key in x-api-key. Use POST /v1/messages/preview with the same headers and body to check the route before spending credit.
+
+```
+{"model":"channel/auto","max_tokens":64,"messages":[{"role":"user","content":"What time is it in London?"}],"tools":[{"type":"openrouter:datetime","parameters":{"timezone":"Europe/London"}}]}
+```
+
+Read the answer from the text blocks in content. The request-id header identifies the final model call. If the model requested the clock, sum the two entries in tool_receipts to reconcile the full exchange. Use datetime as the sole tool in a non-streaming request.
+
+## Answer a question about the current time
+For one request about the current local time, take a UTC timestamp in your application immediately before calling Channel. Convert the same instant into the requested IANA time zone so daylight-saving rules apply. Supply both values to the model. Channel currently supports application-supplied time through ordinary chat messages. For non-streaming chat, the hosted datetime example above lets the model request the timestamp itself.
+
+```
+const instant = new Date();
+const london = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/London", dateStyle: "full", timeStyle: "long"
+}).format(instant);
+const body = {
+  model: "channel/auto",
+  messages: [
+    { role: "system", content: "Clock reading at request time: " +
+      instant.toISOString() + " UTC; London local time: " + london },
+    { role: "user", content: "What time is it in London?" }
+  ]
+};
+```
+
+Send body to POST /v1/chat/completions with a Channel client key. Refresh the clock reading for each follow-up that asks about the present. The timestamp describes when your application sampled its clock.
+
+https://example.com/docs/backend-foundations
+# Backend foundations
+This page records the current behavior of several workspace and discovery routes. It distinguishes stored configuration from an active integration. Workspace client-key management, external-user records, delegated PKCE key exchange and SCIM user records have partial Rust Worker previews. File, private-endpoint, execution-record and ranking routes below exist in the JavaScript gateway draft only. None is evidence of a production deployment; the Rust implementation still needs the frozen package acceptance suite.
+
+
+## Implementation status
+Workspace and discovery routes use a Channel bearer key. Routes that create, list, change or delete workspace resources require a workspace management key; a client key receives HTTP 403. Every resource lookup is scoped to the workspace identified by that key. Management operations do not reserve credit or incur provider usage.
+
+See the API reference (https://example.com/docs/api-reference) for deployed inference behavior and the hosted OpenAPI document (https://example.com/v1/openapi.json) for the currently deployed API shapes. The Rust preview has a separate 21-path OpenAPI document at GET /v1/openapi.json on its local Wrangler origin; it has not been deployed. OpenAPI includes implemented routes; it does not mean that a stored configuration has been connected to inference.
+
+
+## Rust workspace lifecycle preview
+GET /v1/account/workspaces lists the signed-in account’s default and additional workspaces, selected workspace, key counts and settled spend. GET /v1/account/workspaces/{id} reads one owned workspace. Send POST with {"name":"Team workspace"} to create a workspace and wallet, or with {"agency":"workspace-id"} to select one. Selecting the account’s own agency resets to the default. PATCH /v1/account/workspaces/{id} renames an owned workspace; the default workspace name is fixed, and a duplicate name returns 409. These routes require the signed-in __Host-channel session cookie and reject an Authorization header. Local Wrangler checks covered listing, creation, summary, duplicate name, rename, selection/reset, invalid and foreign-workspace requests, and session-only authentication. Members, invitations, roles and budgets are not implemented in this Rust preview; frozen W1 package acceptance remains outstanding.
+
+## External user records
+GET /v1/workspace/external-users lists records for the active workspace. A workspace management key or signed-in workspace session can create one with POST and {"external_id":"directory-123","name":"Example user"}. Both values are trimmed; the external ID allows 1–200 characters and the name 1–80. A repeated external ID in the same workspace returns 409. The same external ID may exist in another workspace.
+GET /v1/workspace/external-users/{id} reads a record, PATCH with {"name":"Updated name"} renames it, and DELETE removes it. Client keys receive 403; unknown or other-workspace IDs return 404. These records are not workspace members and do not grant access or roles. This behavior exists in the JavaScript draft and a partial local Rust Worker preview; the frozen Rust HTTP acceptance has not been run, and this does not complete W1.
+
+## Rust key-management preview
+The local Rust Worker preview supports GET /v1/keys to list a workspace's keys, POST /v1/keys to create a key for an existing client with optional limit_micro_gbp, and GET /v1/keys/{id} to inspect its cap and disabled state. Key list and detail responses also report per-key lifetime settled spend, currently held amount, settled request count and pending request count; values are workspace-scoped, and counters survive disable/re-enable. Omitted or null cap means uncapped; zero is a valid cap. Creation accepts either days from 1 to 365 or a canonical future UTC expires_at within 365 days, but not both. POST /v1/keys/{id} updates relative days expiry; PATCH also accepts a canonical future UTC expires_at within 365 days, or expires_at:null to clear expiry. Supplying both expiry fields returns 400. Both update methods accept a boolean disabled; DELETE revokes the key. These routes require a workspace management key and scope records to its workspace. Focused Wrangler HTTP checks covered create/read-back, omitted and zero caps, -1 rejection, legacy key introspection, absolute expiry save/read-back, null clear, invalid/conflicting expiry rejection, relative expiry, disable/re-enable and workspace isolation. An eight-request race against a 1 micro-GBP cap returned one synthetic success and seven cap denials, with one reservation and settlement and the correct wallet balance. The fixture-only POST /v1/chat/completions route is enabled only when CHANNEL_FIXTURE_MODE=enabled and model channel/test-fixture are selected; it makes no provider call and is disabled by default. Rust checkout currently validates workspace access, amount limits and sandbox safety, but has no Revolut adapter: it returns 503 without creating an order or crediting a wallet. There is no real inference provider adapter, so these focused checks do not complete K1/K2/B1 frozen acceptance and this preview is not production-ready. The full frozen K1/K2 acceptance scenarios remain outstanding.
+
+
+## SCIM user records
+GET /scim/v2/Users lists a workspace's SCIM user records. POST /scim/v2/Users accepts schemas containing urn:ietf:params:scim:schemas:core:2.0:User, a non-empty userName of up to 256 characters, and an optional boolean active. Omitted active defaults to true. The response is a SCIM User resource with an ID and metadata. Duplicate user names in one workspace return HTTP 409. These Rust preview routes require an active workspace management key and scope every lookup to its workspace.
+GET /scim/v2/Users/{id} reads a record. PATCH /scim/v2/Users/{id} supports one replace operation for the active flag, for example {"Operations":[{"op":"replace","path":"active","value":{"active":false}}]}. DELETE removes the record and returns 204. An unknown or foreign-workspace ID returns 404. Local Wrangler HTTP checks covered create/read, cross-workspace isolation, duplicate 409, active-status change and delete. This is a SCIM user-record foundation; SSO, external identity-provider authentication, group mappings and membership provisioning are not wired to these records. The Rust preview still needs the frozen package acceptance suite.
+
+
+## Delegated PKCE key exchange
+POST /v1/auth/keys accepts a workspace management key and an S256 PKCE challenge, challenge_method:"S256" and HTTPS redirect_uri. It returns a random five-minute code. Exchange it once with POST /v1/auth/keys/exchange, sending that code, the original RFC 7636 code_verifier and the exact same redirect URI. A successful exchange returns a client-scoped Channel key. Responses are marked Cache-Control: no-store. Wrong verifiers, changed redirect URIs, expired codes and replay—including concurrent replay—are rejected. Local Wrangler HTTP checks covered issue, wrong-verifier rejection, exchange, client-key scope, replay and an eight-request replay race with exactly one successful exchange. This is a PKCE key-exchange foundation only; general OAuth grants, owner-session authentication, signing-key verification and workload identity remain unsupported. The frozen package acceptance suite still needs to run against Rust.
+
+
+## Workspace text files
+POST /v1/files accepts filename, mime_type and UTF-8 text content. A filename is limited to 255 characters and cannot contain a path separator. The MIME type must be syntactically valid. The UTF-8 content limit is 1,000,000 bytes; larger requests return 413. The 201 response returns a file_ ID and metadata.
+GET /v1/files lists metadata; GET /v1/files/{id} returns the stored text; DELETE removes it and returns 204. Reads and deletes are workspace-scoped, and client keys are denied. Content is currently stored in D1. Binary uploads, object-store promotion, PDF page extraction, image/audio/video handling, signed links and retention controls are not implemented by this route. Do not use it for large or sensitive documents.
+
+
+## Private endpoint records
+POST /v1/private-endpoints stores a name (up to 100 characters), model identifier (up to 200), HTTPS URL and integer weight from 1 to 100. URLs with embedded credentials, fragments, query strings, localhost or common private IP ranges are rejected. The returned resource says routing_status: not_enabled_for_inference.
+Workspace keys can list, read, enable, disable and delete endpoint records. Other workspaces receive 404; client keys receive 403. The stored weight and enabled flag are configuration only: the router does not call these endpoints, use their weights, manage endpoint credentials or provide traffic splitting and fallback restrictions. No provider secret is accepted in this route.
+
+
+## Execution records and artifacts
+POST /v1/containers creates a record with network: "none" and a time-to-live between 30 and 3,600 seconds. Its response status is not_started. The API does not start a container or execute code.
+POST /v1/containers/{id}/files stores a text artifact with a safe name and up to 256,000 UTF-8 bytes. GET and DELETE operate on that artifact within the owning workspace. The record expires at its configured time; an expired record cannot be accessed. This route does not provide an agent harness, sandbox, container engine, secret vault, automatic artifact cleanup worker or execution billing. Never send secrets or rely on this as an execution boundary.
+
+
+## Public weekly model rankings
+GET /v1/rankings?window=7d returns the latest imported public OpenRouter weekly model-usage and endpoint-performance snapshot. Entries may include weekly usage, unit, median latency, throughput, observed timestamp and rank. The result is ordered by weekly usage. Other window values return 400 because the stored source is weekly. If no current snapshot exists, data is an empty array and as_of indicates the response time.
+This is external public catalogue data, not Channel customer usage. It excludes tenant-level requests, rankings, and classifications. Channel will not publish a Channel customer ranking from these records.
+
+
+## OpenAPI coverage
+The local Rust preview serves GET /v1/openapi.json as OpenAPI 3.1 for the 21 route paths currently implemented in that preview. It omits unsupported route families and returns 405 for non-GET requests. A local Wrangler check verified the JSON version and 21 documented paths, including the K2 expiry update and W1 workspace routes, omission of Responses, Messages, Embeddings, Batches and Rankings routes, and the method error. This is not the full Channel API contract: S1 still needs request/response fixtures for success, 4xx, 429, timeout and streaming behavior, plus a CI check for undocumented breaking changes. The spec does not establish that every documented route is production-ready or that every OpenRouter API is available.
+
+
+## Remaining integrations
+Further work includes encrypted BYOK storage and provider use, current image-generation model discovery and billing, audio and asynchronous video processing, rerank pricing and provider selection, real managed execution, SSO and SCIM group policy mappings, provider routing through private endpoints, and a Rust implementation of the serving and scheduled backend. These routes remain in the backlog until the relevant behavior has a verified HTTP acceptance test.

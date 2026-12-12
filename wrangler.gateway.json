@@ -1,0 +1,36 @@
+{
+  "name": "open-multi-model-gateway-api",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "open-gateway",
+      "database_id": "replace-with-your-d1-database-id",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{"binding":"MODEL_FILES","bucket_name":"replace-with-your-model-files-bucket"}],
+  "vars": {"GEMINI_FLASH_LITE_35_ENABLED":"true"},
+  "main": "gateway.mjs",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "not_found_handling": "none",
+    "directory": "./dashboard"
+  },
+  "ratelimits": [
+    {
+      "namespace_id": "4101",
+      "simple": {
+        "period": 60,
+        "limit": 10
+      },
+      "name": "AUTH_LIMIT"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "*/10 * * * *"
+    ]
+  },
+  "workers_dev": true
+}

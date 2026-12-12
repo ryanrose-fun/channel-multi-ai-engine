@@ -1,0 +1,66 @@
+header{position:relative}
+#main-nav [aria-current],.questions a{color:var(--cyan)}
+.pricing{width:min(1200px,93%);margin:auto;padding-bottom:90px;color:#f6f6f6;font:15px/1.5 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.pricing [hidden]{display:none!important}
+.pricing h2{font-size:30px;letter-spacing:-.045em;font-weight:500;line-height:1.2}
+.pricing p,.pricing small,.period-bar [role=status]{color:#aaaab0}
+.price-intro{text-align:center;padding:54px 0 30px}
+.preview-label{font-size:13px;color:#ccc}
+.price-intro h1{font:500 clamp(38px,4.4vw,60px)/1.12 Inter,system-ui,sans-serif;letter-spacing:-.055em;margin:12px 0}
+.price-intro p{font-size:17px}
+.period-bar{margin-top:24px}
+.period-bar [role=group]{display:inline-flex;padding:4px;border:1px solid #333;border-radius:30px;background:#111}
+.period-bar button{font:inherit;min-width:108px;min-height:42px;border:0;border-radius:24px;color:#ccc;background:transparent;cursor:pointer}
+.period-bar button[aria-pressed=true],.tier-2 .plan-link{background:#fafafa;color:#111}
+.period-bar [role=status]{display:block;margin-top:9px;font-size:13px}
+.period-bar:has(button:last-child[aria-pressed=true]) [role=status],.tier .saving{color:#83f96c}
+.tiers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.tier,.enterprise{border:1px solid #2c2c2e;border-radius:16px;background:#101010;padding:clamp(18px,1.75vw,26px)}
+.tier-0{--accent:#00eff1}.tier-1{--accent:#43ff00}.tier-2{--accent:#ffca00;background:linear-gradient(160deg,#211e14,#111 50%);border-color:#625432}.tier-3{--accent:#ff243f}
+.tier h2,.enterprise h2{font-size:23px;font-weight:600}
+.tier h2:before{content:"";display:inline-block;width:6px;height:17px;transform:skew(-30deg);border-radius:6px;background:var(--accent);margin:0 12px 0 4px}
+.tier p{margin:10px 0 20px;min-height:3em}
+.amount{font-size:38px;letter-spacing:-.05em;line-height:1.2}
+.amount span{font-size:14px;letter-spacing:normal;color:#aaa}
+.tier small{display:block;margin:6px 0 20px;font-size:13px}
+.plan-link{display:flex;align-items:center;justify-content:center;font-weight:500;color:white;border:1px solid #414141;border-radius:8px;padding:10px 12px;min-height:44px;font-size:14px;text-decoration:none}
+.plan-link:hover{border-color:#ddd;text-decoration:none}
+.tier h3{border-top:1px solid #292929;padding-top:19px;margin:22px 0 12px;font-size:14px;font-weight:500}
+.tier ul{padding:0;margin:0;list-style:none}
+.tier li{display:flex;gap:10px;margin-top:9px;font-size:14px;color:#ccc}
+.tier li:before{content:"✓";color:var(--accent)}
+.enterprise,.credit-info,.plan-select,.credit-info dl div{display:flex;align-items:center;justify-content:space-between;gap:24px}
+.enterprise{margin-top:14px}.enterprise>div:first-child{flex:1}.enterprise p{margin-top:6px}
+.enterprise .amount{font-size:25px}.enterprise .plan-link{padding-inline:24px}
+.disclosure{text-align:center;margin:18px auto;font-size:13px}
+.credit-info,.questions{margin:64px auto;border-top:1px solid #292929;padding-top:38px}
+.credit-info>div{max-width:540px}.credit-info p,.questions p{margin-top:12px}
+.credit-info dl{margin:0;width:40%;background:#111;padding:18px 22px;border:1px solid #292929;border-radius:12px}
+.credit-info dl div{padding:5px 0;color:#bbb}.credit-info dd{margin:0}
+.credit-info dl div:last-child{border-top:1px solid #303030;padding-top:12px;margin-top:8px;color:white}
+.matrix{margin-top:22px;border:1px solid #292929;border-radius:14px;overflow:clip}
+.matrix table{width:100%;table-layout:fixed;border-spacing:0}
+.matrix td,.matrix th{padding:13px 10px;border-bottom:1px solid #242424;text-align:center;font-size:14px;font-weight:400;overflow-wrap:anywhere}
+.matrix tr>:first-child{text-align:left;width:23%;padding-left:18px}
+.matrix thead th{position:sticky;top:0;background:#181818;z-index:1}
+.matrix .group th{background:#121212;font-weight:600}
+.plan strong{font-size:16px}.plan b{display:block;font-weight:400;color:#aaa;margin-top:4px}
+.yes{color:#81ebae}.no{color:#777}
+.plan-select{margin-top:16px}.plan-select select{background:#111;color:white;border:1px solid #383838;padding:12px;border-radius:8px;width:55%;font:inherit}
+.questions{max-width:820px;margin-bottom:0}.questions h2{margin-bottom:18px}
+.questions details{border-bottom:1px solid #292929;padding:18px 0}
+.questions summary{cursor:pointer;font-size:17px;display:flex;justify-content:space-between;gap:12px}
+.questions summary:after{content:"+"}.questions details[open] summary:after{content:"−"}
+@media(max-width:1050px){.tiers{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:920px){.matrix tr>:first-child{width:46%;padding-left:12px}.enterprise{flex-wrap:wrap}.enterprise>div:first-child{flex-basis:100%}.credit-info{display:grid}.credit-info dl{width:100%}}
+@media(max-width:560px){.pricing{width:91%}.tiers{grid-template-columns:1fr}.tier p{min-height:0}.price-intro{padding:34px 0 24px}.price-intro p{font-size:15px}.enterprise{gap:15px}.enterprise .plan-link{width:100%}.credit-info,.questions{margin-top:40px;padding-top:24px}.period-bar button{min-height:44px}}
+.price-intro .jump{display:inline-block;color:#eee;text-decoration:underline;text-underline-offset:4px;font-size:15px;margin-left:4px}
+.tier li:before{color:#81ebae}
+@media(min-width:1051px) and (max-width:1190px){.tier p{min-height:4.5em}}
+.tier-2 h2{position:relative}
+.recommended{display:inline-block;vertical-align:middle;margin-left:12px;color:#ffdc64;background:#342c13;border:1px solid #625432;border-radius:15px;letter-spacing:0;font:500 12px/1.4 Inter,system-ui,sans-serif;padding:3px 8px}
+.pricing a[href="#byok"]{color:inherit;text-decoration:underline;text-decoration-color:#747474;text-underline-offset:3px}
+#byok{scroll-margin-top:16px}
+#byok:target{border-top:1px solid #625432}
+#byok ul{padding-left:20px;color:#ccc}
+#byok li{margin:8px 0}
