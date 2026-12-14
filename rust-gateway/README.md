@@ -20,6 +20,7 @@ development only; production bindings and secrets are not configured here.
 | GET /v1/rankings | Authenticated seven-day catalogue snapshot. No tenant usage. | Local Worker HTTP |
 | /v1/batches | Scoped submission with idempotency keys, listing, status, cancellation and result availability. No execution worker. | Local Worker HTTP |
 | /v1/files | Workspace UTF-8 text upload, listing, download and deletion | Local Worker HTTP |
+| /v1/hosting | Workspace GGUF model storage with 8 MiB multipart uploads, listing, completion and deletion. Each workspace can store up to 16 files totalling 32 GiB with a 16 GiB limit per file. | Local D1 and R2 tests including out-of-order upload and byte comparison |
 | /v1/containers | Expiring records and text artifacts. No code execution. | Local Worker HTTP |
 | /v1/private-endpoints and /v1/broadcasts/destinations | Registration, listing, inspection, enable flag and deletion. No private routing or webhook delivery. | Local Worker HTTP |
 | GET and POST /v1/clients | List clients or create a client with a new key | Worker compile check |

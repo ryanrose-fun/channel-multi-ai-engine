@@ -15,6 +15,8 @@ pub mod embeddings;
 #[cfg(target_arch = "wasm32")]
 mod files;
 #[cfg(target_arch = "wasm32")]
+mod hosting;
+#[cfg(target_arch = "wasm32")]
 mod presets;
 pub mod provider;
 pub mod routing;
@@ -3369,6 +3371,7 @@ async fn key_management(
         "/v1/clients" | "/v1/statement" | "/v1/activity" | "/v1/credits" | "/v1/support"
     ) && !destinations::matches(path)
         && !files::matches(path)
+        && !hosting::matches(path)
         && path != "/v1/routing/settings"
         && path != "/v1/rankings"
         && path != "/v1/presets"
@@ -3397,7 +3400,9 @@ async fn key_management(
         return Ok(Some(response));
     }
     if (is_collection && !matches!(method.as_str(), "GET" | "POST"))
-        || (!is_collection && !matches!(method.as_str(), "GET" | "POST" | "PATCH" | "DELETE"))
+        || (!is_collection
+            && !hosting::matches(path)
+            && !matches!(method.as_str(), "GET" | "POST" | "PATCH" | "DELETE"))
     {
         let mut response = Response::from_json(&json!({"error":"Use GET, POST, PATCH or DELETE"}))?
             .with_status(405);
@@ -3419,6 +3424,30 @@ async fn key_management(
         response.headers_mut().set("Cache-Control", "no-store")?;
         Ok(response.with_status(401))
     };
+    if hosting::matches(path) && req.headers().get("Authorization")?.is_none() {
+        let cookie = req.headers().get("Cookie")?;
+        let Some(token) = session_token_from_cookie(cookie.as_deref()) else {
+            return Ok(Some(unauthorized()?));
+        };
+        let db = env.d1("DB")?;
+        let digest = key_digest(token);
+        let Some(agency) = db
+            .prepare(
+                "SELECT coalesce(w.agency,s.agency) AS agency FROM sessions s
+            LEFT JOIN workspace_selection x ON x.session=s.digest
+            LEFT JOIN account_workspaces w ON w.agency=x.agency AND w.account=s.agency
+            WHERE s.digest=? AND s.expires>unixepoch()",
+            )
+            .bind_refs([&D1Type::Text(&digest)])?
+            .first::<String>(Some("agency"))
+            .await?
+        else {
+            return Ok(Some(unauthorized()?));
+        };
+        return hosting::handle(req, &db, env, &agency, path)
+            .await
+            .map(Some);
+    }
     let Some(token) = req
         .headers()
         .get("Authorization")?
@@ -3482,6 +3511,12 @@ async fn key_management(
     }
     if destinations::matches(path) {
         return destinations::handle(req, &db, &owner.agency, path)
+            .await
+            .map(Some);
+    }
+    if hosting::matches(path) {
+        db.prepare("UPDATE channel_keys SET last_seen=unixepoch() WHERE digest=? AND (last_seen IS NULL OR last_seen<unixepoch()-3600)").bind_refs([&D1Type::Text(&digest)])?.run().await?;
+        return hosting::handle(req, &db, env, &owner.agency, path)
             .await
             .map(Some);
     }

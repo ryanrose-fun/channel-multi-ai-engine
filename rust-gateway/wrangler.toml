@@ -16,3 +16,7 @@ binding = "DB"
 database_name = "channel-local"
 database_id = "00000000-0000-0000-0000-000000000001"
 migrations_dir = "../migrations"
+
+[[r2_buckets]]
+binding = "MODEL_FILES"
+bucket_name = "channel-models-local"

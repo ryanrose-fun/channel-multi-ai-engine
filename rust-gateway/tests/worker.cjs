@@ -9,7 +9,7 @@ let openaiStatus=200,rejectClock=false;
 let streamSeq=0,interrupt=false;
 let pauseStream=false,releaseStream;
 const calls=[];
-const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/index.js'},{type:'CompiledWasm',path:'rust-gateway/build/index_bg.wasm'}],compatibilityDate:'2025-09-01',d1Databases:['DB'],bindings:{REVOLUT_SECRET:'test',CHANNEL_LIVE_PROVIDERS:'enabled',OPENAI_API_KEY:'mock',ANTHROPIC_API_KEY:'mock',GEMINI_API_KEY:'mock'},outboundService:async req=>{
+const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/index.js'},{type:'CompiledWasm',path:'rust-gateway/build/index_bg.wasm'}],compatibilityDate:'2025-09-01',r2Buckets:['MODEL_FILES'],d1Databases:['DB'],bindings:{REVOLUT_SECRET:'test',CHANNEL_LIVE_PROVIDERS:'enabled',OPENAI_API_KEY:'mock',ANTHROPIC_API_KEY:'mock',GEMINI_API_KEY:'mock'},outboundService:async req=>{
  const u=new URL(req.url);
  calls.push(u.hostname);
  if(u.hostname==='api.openai.com'&&openaiStatus!==200)return Response.json({error:{message:'synthetic'}},{status:openaiStatus,headers:{'Retry-After':'7'}});
@@ -114,6 +114,59 @@ async function call(path,body,token=key,status=200,headers={},method=body?'POST'
 const client=await call('clients',{name:'demo'},key,201);
 assert.deepEqual((await call('clients')).clients,['demo']);
 await call('clients',{name:'demo'},key,409);
+{
+ const cookie='c'.repeat(64);
+ await db.prepare("INSERT INTO sessions VALUES(?,'work',unixepoch()+120)").bind(digest(cookie)).run();
+ const session=async()=>mf.dispatchFetch('https://local.test/v1/hosting',{headers:{cookie:'__Host-channel='+cookie}});
+ await call('hosting',undefined,client.key,403);
+ await call('hosting',{filename:'../x.gguf',bytes:4},key,400);
+ await call('hosting',{filename:'x.gguf',bytes:16*1024**3+1},key,400);
+ const upload=await call('hosting',{filename:'tiny.GGUF',bytes:8},key,201);
+ let path='hosting/'+upload.id;
+ assert.equal(upload.partSize,8*1024**2);
+ const list=await session();
+ assert.equal(list.status,200);
+ assert.equal((await list.json()).models[0].state,'uploading');
+ const part=async(n,data,code)=> {
+   const r=await mf.dispatchFetch('https://local.test/v1/'+path+'/parts/'+n,{method:'PUT',headers:{authorization:'Bearer '+key},body:Buffer.from(data)});
+   const text=await r.text();
+   assert.equal(r.status,code,text.slice(0,200));
+   return JSON.parse(text);
+ };
+ await part(1,'GGUF',400);
+ await part(2,'GGUFtest',400);
+ await part(1,'BAD!test',400);
+ const uploaded=await part(1,'GGUFtest',200);
+ assert.equal(uploaded.partNumber,1);
+ await call(path+'/complete',{parts:[]},key,400);
+ await call(path+'/complete',{parts:[{...uploaded,partNumber:2}]},key,400);
+ assert.equal((await call(path+'/complete',{parts:[uploaded]})).state,'stored');
+ assert.equal((await call(path+'/complete',{})).state,'stored');
+ const bucket=await mf.getR2Bucket('MODEL_FILES');
+ assert.equal(await (await bucket.get('work/'+upload.id)).text(),'GGUFtest');
+ await call(path,undefined,key,200,{},'DELETE');
+ assert.equal(await bucket.head('work/'+upload.id),null);
+ const multiPart=await call('hosting',{filename:'split.gguf',bytes:upload.partSize+4},key,201);
+ path='hosting/'+multiPart.id;
+ const firstPart=Buffer.alloc(upload.partSize,65);
+ firstPart.write('GGUF');
+ const lastPart=await part(2,'tail',200);
+ const startPart=await part(1,firstPart,200);
+ await call(path+'/complete',{parts:[lastPart,startPart]},key,400);
+ await call(path+'/complete',{parts:[startPart,lastPart]});
+ const stored=await bucket.get('work/'+multiPart.id);
+ assert.equal(stored.size,upload.partSize+4);
+ assert.deepEqual(Buffer.from(await stored.arrayBuffer()),Buffer.concat([firstPart,Buffer.from('tail')]));
+ await call(path,undefined,key,200,{},'DELETE');
+ const large={filename:'max.gguf',bytes:16*1024**3};
+ const ids=[];
+ for(let i=0;i<2;i++)ids.push((await call('hosting',large,key,201)).id);
+ await call('hosting',{filename:'overflow.gguf',bytes:4},key,409);
+ for(const id of ids)await call('hosting/'+id,undefined,key,200,{},'DELETE');
+ assert.deepEqual((await call('hosting')).models,[]);
+ await db.prepare('DELETE FROM sessions WHERE digest=?').bind(digest(cookie)).run();
+ assert.equal((await session()).status,401);
+}
 const ticket=await call('support',{message:'help'},key,201);
 assert.equal((await call('support?id='+ticket.id)).ticket.message,'help');
 await call('support',undefined,client.key,403);
