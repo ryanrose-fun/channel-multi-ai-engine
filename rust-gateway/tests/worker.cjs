@@ -139,8 +139,12 @@ for(const f of readdirSync('migrations').filter(n=>n.endsWith('.sql')).sort()){
 if(process.argv.includes('--bridge')){
  const lines=require('node:readline').createInterface({input:process.stdin});
  for await(const line of lines){
-  const {sql,args=[],path,method,headers,body,ticks,order,patch}=JSON.parse(line);
-  if(ticks){
+  const {sql,args=[],path,method,headers,body,ticks,order,patch,provider}=JSON.parse(line);
+  if(provider){
+   openaiStatus=provider.status??200;
+   interrupt=provider.interrupt??false;
+   console.log(JSON.stringify(calls.splice(0)));
+  }else if(ticks){
    const service=await mf.getWorker('test');
    await Promise.all(Array.from({length:ticks},()=>service.scheduled({cron:'* * * * *',scheduledTime:Date.now()})));
    console.log(JSON.stringify({payments}));

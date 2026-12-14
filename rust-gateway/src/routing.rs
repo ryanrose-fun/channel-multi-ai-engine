@@ -84,6 +84,27 @@ pub struct Plan {
     pub decision: Value,
     pub payload: Value,
 }
+fn meets_policy(r: Route, policy: &Value) -> bool {
+    let g = r.guarantees;
+    let family = match g.precision {
+        "mxfp4" | "nvfp4" => "fp4",
+        "mxfp8" => "fp8",
+        other => other,
+    };
+    (policy["zdr"] != true || g.zero_retention)
+        && (policy["data_collection"] != "deny" || g.no_collection)
+        && (policy["enforce_distillable_text"] != true || g.distillable)
+        && policy["region"]
+            .as_str()
+            .is_none_or(|region| Some(region) == g.region)
+        && policy["quantizations"]
+            .as_array()
+            .is_none_or(|q| q.iter().any(|p| p == g.precision || p == family))
+        && policy["max_price"]["request"]
+            .as_f64()
+            .is_none_or(|cap| g.request_usd.is_some_and(|price| price <= cap))
+}
+
 pub fn select(body: &Value, defaults: &Value, when: DateTime<Utc>) -> Result<Plan, &'static str> {
     let model = body.get("model").or_else(|| {
         if body.get("models").is_none() {
@@ -196,12 +217,17 @@ pub fn select(body: &Value, defaults: &Value, when: DateTime<Utc>) -> Result<Pla
     }) {
         return Err("Invalid price ceiling");
     }
-    if policy.get("region").is_some()
-        || policy["zdr"] == true
-        || policy["enforce_distillable_text"] == true
-        || policy.get("data_collection").is_some_and(|p| p != "allow")
+    if policy
+        .get("region")
+        .is_some_and(|v| !matches!(v.as_str(), Some("uk" | "eu" | "us")))
     {
-        return Err("No eligible provider");
+        return Err("Choose one processing region: uk, eu or us");
+    }
+    if policy
+        .get("data_collection")
+        .is_some_and(|v| v != "allow" && v != "deny")
+    {
+        return Err("data_collection must be allow or deny");
     }
     if let Some(q) = policy.get("quantizations") {
         let list = q.as_array().ok_or("Invalid quantizations")?;
@@ -226,8 +252,8 @@ pub fn select(body: &Value, defaults: &Value, when: DateTime<Utc>) -> Result<Pla
         }) {
             return Err("Invalid precision");
         }
-        if !list.iter().any(|q| q == "unknown") {
-            return Err("No eligible provider");
+        if list.is_empty() {
+            return Err("Invalid quantizations");
         }
     }
     let rule = if let Some(plugins) = body.get("plugins") {
@@ -272,7 +298,8 @@ pub fn select(body: &Value, defaults: &Value, when: DateTime<Utc>) -> Result<Pla
     }
     let mut ranked = vec![];
     for (index, r) in routes.into_iter().enumerate() {
-        if (!only.is_empty() && !only.contains(&r.provider))
+        if !meets_policy(r, policy)
+            || (!only.is_empty() && !only.contains(&r.provider))
             || ignore.contains(&r.provider)
             || (!fallback && !order.is_empty() && !order.contains(&r.provider))
         {
@@ -384,4 +411,126 @@ fn ordering() {
     }
     assert_eq!(pick(json!({"model":"channel/auto","plugins":[{"id":"auto-router","allowed_models":["open*/gpt*mini"]}]})).unwrap(),["openai"]);
     assert!(pick(json!({"models":["gpt-5.4-mini","openai/gpt-5.4-mini"]})).is_err());
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use crate::provider::Guarantees;
+    #[test]
+    fn filters_use_explicit_provider_guarantees() {
+        let a = Route {
+            guarantees: Guarantees {
+                region: Some("uk"),
+                no_collection: true,
+                request_usd: Some(0.01),
+                ..Guarantees::DIRECT
+            },
+            ..ROUTES[0]
+        };
+        let b = Route {
+            guarantees: Guarantees {
+                region: Some("us"),
+                zero_retention: true,
+                precision: "mxfp8",
+                distillable: true,
+                ..Guarantees::DIRECT
+            },
+            ..ROUTES[1]
+        };
+        let c = Route {
+            guarantees: Guarantees {
+                request_usd: None,
+                ..Guarantees::DIRECT
+            },
+            ..ROUTES[2]
+        };
+        for (policy, expected) in [
+            (json!({"region":"uk"}), vec![0]),
+            (json!({"region":"eu"}), vec![]),
+            (json!({"zdr":true}), vec![1]),
+            (json!({"data_collection":"deny"}), vec![0]),
+            (json!({"enforce_distillable_text":true}), vec![1]),
+            (json!({"quantizations":["fp8"]}), vec![1]),
+            (json!({"quantizations":["mxfp8"]}), vec![1]),
+            (json!({"quantizations":["unknown"]}), vec![0, 2]),
+            (json!({"max_price":{"request":0}}), vec![1]),
+            (json!({"max_price":{"request":0.01}}), vec![0, 1]),
+            (json!({"region":"uk","zdr":true}), vec![]),
+        ] {
+            let found: Vec<_> = [a, b, c]
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, r)| meets_policy(r, &policy).then_some(i))
+                .collect();
+            assert_eq!(found, expected, "{policy}");
+        }
+    }
+    #[test]
+    fn aliases_and_policy_validation() {
+        let now = DateTime::from_timestamp(1797206400, 0).unwrap();
+        let pick = |v: Value| {
+            select(&v, &json!({}), now)
+                .map(|p| p.routes.into_iter().map(|r| r.provider).collect::<Vec<_>>())
+        };
+        for suffix in ["", ":floor", ":nitro"] {
+            let id = format!("openai/gpt-5.4-mini{suffix}");
+            assert_eq!(
+                pick(json!({"model":id,"models":["gpt-5.4-mini","google/gemini-3.1-flash-lite"]}))
+                    .unwrap(),
+                ["openai", "google"]
+            );
+            assert_eq!(
+                pick(json!({"models":[id,format!("gemini-3.1-flash-lite{suffix}")]})).unwrap(),
+                ["openai", "google"]
+            );
+            assert!(pick(json!({"models":["gpt-5.4-mini",id]})).is_err());
+        }
+        for id in ["google/gpt-5.4-mini", "gpt-5.4-mini:free"] {
+            assert!(pick(json!({"model":id})).is_err());
+        }
+        let plan = |p: Value| {
+            pick(json!({"models":["gpt-5.4-mini","gemini-3.1-flash-lite"],"provider":p}))
+        };
+        for p in [
+            json!({"sort":{"by":"price","partition":"invalid"}}),
+            json!({"sort":"latency"}),
+            json!({"only":[]}),
+            json!({"only":["google"],"ignore":["google"]}),
+            json!({"ignore":["unknown"]}),
+            json!({"zdr":"true"}),
+            json!({"data_collection":true}),
+            json!({"data_collection":"deny"}),
+            json!({"quantizations":"fp8"}),
+            json!({"quantizations":["fp16"]}),
+            json!({"quantizations":[]}),
+            json!({"region":"invalid"}),
+            json!({"enforce_distillable_text":"true"}),
+            json!({"enforce_distillable_text":true}),
+            json!({"max_price":{"request":-0.01}}),
+            json!({"require_parameters":"true"}),
+            json!({"order":["openai"],"allow_fallbacks":false,"ignore":["openai"]}),
+        ] {
+            assert!(plan(p.clone()).is_err(), "{p}");
+        }
+        for p in [
+            json!({"ignore":[]}),
+            json!({"zdr":false}),
+            json!({"quantizations":["unknown"]}),
+            json!({"enforce_distillable_text":false}),
+            json!({"data_collection":"allow"}),
+        ] {
+            assert_eq!(plan(p).unwrap(), ["openai", "google"]);
+        }
+        assert_eq!(
+            plan(json!({"order":["google"]})).unwrap(),
+            ["google", "openai"]
+        );
+        assert_eq!(plan(json!({"only":["google"]})).unwrap(), ["google"]);
+        assert_eq!(
+            plan(json!({"order":["openai"],"only":["google","openai"],"ignore":["openai"]}))
+                .unwrap(),
+            ["google"]
+        );
+    }
 }

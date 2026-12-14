@@ -321,3 +321,249 @@ fn sandbox_checkout() {
         json!([]),
     );
 }
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn routing_order_filtering_and_dispatch() {
+    let mut w = Worker::start();
+    let owner = &format!("ch_{}", "a".repeat(64));
+    w.sql(
+        "INSERT INTO wallets(agency,available) VALUES('a',1000000)",
+        json!([]),
+    );
+    w.sql(
+        "INSERT INTO channel_keys(digest,agency) VALUES(?,'a')",
+        json!([format!("{:x}", Sha256::digest(owner))]),
+    );
+    let client = w.call(owner, "POST", "clients", json!({"name":"demo"}), 201);
+    let key = client["key"].as_str().unwrap();
+    let open = "gpt-5.4-mini";
+    let google = "gemini-3.1-flash-lite";
+    let claude = "claude-haiku-4-5-20251001";
+    let messages = json!([{"role":"user","content":"test"}]);
+    let preview = |w: &mut Worker, mut body: Value, status: u16| {
+        body["messages"] = messages.clone();
+        w.call(key, "POST", "routing/preview", body, status)
+    };
+    let routes = |v: Value| {
+        v["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["provider"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let global = json!({"by":"price","partition":"none"});
+    for (p, expected) in [
+        (
+            json!({"sort":"price"}),
+            vec!["anthropic", "openai", "google"],
+        ),
+        (
+            json!({"sort":"price","allow_fallbacks":false}),
+            vec!["anthropic"],
+        ),
+        (
+            json!({"sort":global}),
+            vec!["google", "openai", "anthropic"],
+        ),
+        (
+            json!({"sort":global,"order":["openai"]}),
+            vec!["openai", "google", "anthropic"],
+        ),
+        (
+            json!({"sort":global,"allow_fallbacks":false}),
+            vec!["google"],
+        ),
+        (
+            json!({"max_price":{"input_cache_read":0.025}}),
+            vec!["google"],
+        ),
+        (
+            json!({"max_price":{"input_cache_read":0.075}}),
+            vec!["openai", "google"],
+        ),
+        (
+            json!({"sort":"price","ignore":["google"],"max_price":{"completion":4.5}}),
+            vec!["openai"],
+        ),
+        (
+            json!({"order":["openai"],"allow_fallbacks":false}),
+            vec!["openai"],
+        ),
+    ] {
+        assert_eq!(
+            routes(preview(
+                &mut w,
+                json!({"models":[claude,open,google],"provider":p}),
+                200
+            )),
+            expected,
+            "{p}"
+        );
+    }
+    preview(
+        &mut w,
+        json!({"model":open,"provider":{"max_price":{"input_cache_read":0}}}),
+        400,
+    );
+    let decision = &preview(
+        &mut w,
+        json!({"models":[claude,open,google],"provider":{"sort":global,"ignore":["anthropic"]}}),
+        200,
+    )["routing_decision"];
+    assert_eq!(
+        decision["price_basis"],
+        "one_uncached_input_token_plus_one_output_token"
+    );
+    assert_eq!(
+        decision["price_comparison"],
+        json!([
+ {"model":google,"provider":"google","input_usd_nano_per_token":250,"output_usd_nano_per_token":1500},
+ {"model":open,"provider":"openai","input_usd_nano_per_token":750,"output_usd_nano_per_token":4500}])
+    );
+    let tools = json!([{"type":"function","function":{"name":"price","parameters":{"type":"object","properties":{}}}}]);
+    assert_eq!(
+        routes(preview(
+            &mut w,
+            json!({"models":[google,open],"tools":tools,"provider":{"require_parameters":true}}),
+            200
+        )),
+        ["openai"]
+    );
+    for required in [true, false] {
+        preview(
+            &mut w,
+            json!({"model":google,"tools":tools,"provider":{"require_parameters":required}}),
+            400,
+        );
+    }
+    preview(
+        &mut w,
+        json!({"model":open,"plugins":[{"id":"web"}],"provider":{"require_parameters":true}}),
+        400,
+    );
+    let object = json!({"type":"json_object"});
+    assert_eq!(
+        routes(preview(
+            &mut w,
+            json!({"models":[claude,open],"response_format":object}),
+            200
+        )),
+        ["openai"]
+    );
+    preview(
+        &mut w,
+        json!({"model":claude,"response_format":object}),
+        400,
+    );
+    preview(
+        &mut w,
+        json!({"model":open,"response_format":{"type":"json_schema"}}),
+        400,
+    );
+    let strict = json!({"type":"json_schema","json_schema":{"name":"case","strict":true,"schema":{"type":"object","additionalProperties":false}}});
+    assert_eq!(
+        routes(preview(
+            &mut w,
+            json!({"models":["deepseek-flash",open],"response_format":strict}),
+            200
+        )),
+        ["openai"]
+    );
+    preview(
+        &mut w,
+        json!({"model":"deepseek-flash","response_format":strict}),
+        400,
+    );
+    assert_eq!(w.send(json!({"provider":{"status":429}})), json!([]));
+    let dispatch = |w: &mut Worker, mut body: Value, status: u16| {
+        body["messages"] = messages.clone();
+        w.call(key, "POST", "chat/completions", body, status)
+    };
+    for (order, retry) in [
+        (json!(["openai", "google"]), true),
+        (json!(["openai"]), false),
+    ] {
+        let body =
+            json!({"models":[open,google],"provider":{"order":order,"allow_fallbacks":false}});
+        let d = &preview(&mut w, body.clone(), 200)["routing_decision"];
+        assert_eq!(d["can_try_another_provider"], retry);
+        assert_eq!(d["max_provider_attempts"], order.as_array().unwrap().len());
+        assert_eq!(d["fallbacks_allowed"], false);
+        let result = dispatch(&mut w, body, if retry { 200 } else { 429 });
+        let attempts = if retry {
+            &result["channel"]["attempts"]
+        } else {
+            assert_eq!(result["billing_status"], "released");
+            &result["attempts"]
+        };
+        assert_eq!(attempts[0]["outcome"], "unavailable");
+        assert_eq!(attempts[0]["provider"], "openai");
+        assert_eq!(
+            attempts.as_array().unwrap().len(),
+            order.as_array().unwrap().len()
+        );
+        if retry {
+            assert_eq!(attempts[1]["provider"], "google");
+            assert_eq!(attempts[1]["outcome"], "served");
+        }
+    }
+    let pair = json!({"models":[open,google]});
+    w.send(json!({"provider":{"status":500}}));
+    let failed = dispatch(&mut w, pair.clone(), 502);
+    assert_eq!(failed["billing_status"], "pending");
+    assert_eq!(failed["attempts"][0]["outcome"], "uncertain");
+    let first_only = json!(["api.frankfurter.dev", "api.openai.com"]);
+    assert_eq!(w.send(json!({"provider":{"interrupt":true}})), first_only);
+    let stream = dispatch(&mut w, json!({"models":[open,google],"stream":true}), 200);
+    assert!(stream.as_str().unwrap().contains("hello"));
+    assert_eq!(w.send(json!({"provider":{"status":429}})), first_only);
+    let attempts = w.sql(
+        "SELECT attempts FROM routing_decisions WHERE attempts LIKE '%stream_started%'",
+        json!([]),
+    );
+    assert_eq!(attempts.as_array().unwrap().len(), 1);
+    let rules = |w: &mut Worker, providers: Value, models: Value, zdr: bool| {
+        w.call(
+            owner,
+            "POST",
+            "guardrails/workspace",
+            json!({"models":models,"providers":providers,"zdr":zdr,"tools":false}),
+            200,
+        )
+    };
+    rules(&mut w, json!(["google"]), Value::Null, false);
+    preview(
+        &mut w,
+        json!({"models":[open,google],"provider":{"order":["openai"],"allow_fallbacks":false}}),
+        403,
+    );
+    assert_eq!(routes(preview(&mut w, pair.clone(), 200)), ["google"]);
+    rules(&mut w, Value::Null, json!([open]), false);
+    for b in [
+        pair,
+        json!({"model":"channel/auto"}),
+        json!({"models":[google,open],"provider":{"allow_fallbacks":false}}),
+    ] {
+        dispatch(&mut w, b, 429);
+        assert_eq!(w.send(json!({"provider":{"status":429}})), first_only);
+    }
+    dispatch(&mut w, json!({"model":google}), 403);
+    rules(&mut w, Value::Null, Value::Null, true);
+    preview(&mut w, json!({"model":open}), 403);
+    rules(&mut w, json!([]), Value::Null, false);
+    preview(&mut w, json!({"model":open}), 403);
+    rules(&mut w, Value::Null, Value::Null, false);
+    w.call(owner,"POST","routing/settings",json!({"model":"channel/auto","locked":true,"sort":"","cost_tier":"low","allowed_models":["*/*"],"excluded_models":["google/*","anthropic/*"]}),200);
+    assert_eq!(routes(preview(&mut w, json!({}), 200)), ["openai"]);
+    preview(
+        &mut w,
+        json!({"model":"channel/auto","plugins":[{"id":"auto-router"}]}),
+        400,
+    );
+    assert_eq!(
+        routes(preview(&mut w, json!({"model":google}), 200)),
+        ["google"]
+    );
+}

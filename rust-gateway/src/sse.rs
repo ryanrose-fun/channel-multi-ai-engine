@@ -64,7 +64,13 @@ impl Output {
             json!({"output_index":0,"content_index":0,"item_id":id,"part":part}),
         );
     }
+    pub fn started(&self) -> bool {
+        self.started.get()
+    }
     fn chunk(&self, v: V) {
+        if !self.responses {
+            self.started.set(true);
+        }
         if self.responses {
             for (key, kind) in [
                 ("content", "response.output_text.delta"),

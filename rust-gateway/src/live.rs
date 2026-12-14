@@ -245,7 +245,11 @@ pub async fn chat(
     }
     plan.decision["candidates"] = json!(candidates);
     plan.decision["max_provider_attempts"] = json!(prepared.len());
-    plan.decision["can_try_another_provider"] = json!(prepared.len() > 1);
+    plan.decision["can_try_another_provider"] = json!(
+        prepared
+            .iter()
+            .any(|(r, _, _, _)| r.provider != prepared[0].0.provider)
+    );
     if embedding && preview {
         let payload = &prepared[0].2;
         return response(
@@ -439,12 +443,14 @@ async fn dispatch(
             None
         };
 
-        let retryable = matches!(status, 401 | 402 | 404 | 429) || reason.is_some();
-        let release = retryable || matches!(status, 400 | 403);
         let actual = result
             .as_ref()
             .map(|v| (v.nano as f64 * gbp / 1000.).round() as i64);
         let result = result.filter(|_| actual.is_some_and(|n| n <= r.hold));
+        let stream_started = sink.is_some_and(|s| s.started()) && result.is_none();
+        let retryable =
+            !stream_started && (matches!(status, 401 | 402 | 404 | 429) || reason.is_some());
+        let release = !stream_started && (retryable || matches!(status, 400 | 403));
         let outcome = if result.is_some() {
             "served"
         } else if retryable {
@@ -455,7 +461,9 @@ async fn dispatch(
             "uncertain"
         };
         let mut entry = json!({"provider":r.provider,"model":r.model,"status":status,"outcome":outcome,"duration_ms":Date::now().as_millis().saturating_sub(start)});
-        if let Some(code) = reason {
+        if stream_started {
+            entry["reason"] = json!("stream_started");
+        } else if let Some(code) = reason {
             entry["reason"] = json!(code)
         }
         if let Some(delay) = retry {

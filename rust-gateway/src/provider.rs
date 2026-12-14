@@ -183,7 +183,29 @@ mod tests {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub struct Guarantees {
+    pub region: Option<&'static str>,
+    pub precision: &'static str,
+    pub no_collection: bool,
+    pub zero_retention: bool,
+    pub distillable: bool,
+    pub request_usd: Option<f64>,
+}
+impl Guarantees {
+    // Direct adapters have token charges only. Unknown privacy guarantees
+    // must never satisfy a restrictive request.
+    pub const DIRECT: Self = Self {
+        region: None,
+        precision: "unknown",
+        no_collection: false,
+        zero_retention: false,
+        distillable: false,
+        request_usd: Some(0.0),
+    };
+}
+#[derive(Debug, Clone, Copy)]
 pub struct Route {
+    pub guarantees: Guarantees,
     pub provider: &'static str,
     pub model: &'static str,
     pub secret: &'static str,
@@ -193,6 +215,7 @@ pub struct Route {
 pub const FLASH_LITE_35: &str = "gemini-3.5-flash-lite";
 pub const ROUTES: &[Route] = &[
     Route {
+        guarantees: Guarantees::DIRECT,
         provider: "openai",
         model: "gpt-5.4-mini",
         secret: "OPENAI_API_KEY",
@@ -200,6 +223,7 @@ pub const ROUTES: &[Route] = &[
         hold: 10000,
     },
     Route {
+        guarantees: Guarantees::DIRECT,
         provider: "deepseek",
         model: "deepseek-flash",
         secret: "DEEPSEEK_API_KEY",
@@ -207,6 +231,7 @@ pub const ROUTES: &[Route] = &[
         hold: 15000,
     },
     Route {
+        guarantees: Guarantees::DIRECT,
         provider: "mistral",
         model: "mistral-small-2603",
         secret: "MISTRAL_API_KEY",
@@ -214,6 +239,7 @@ pub const ROUTES: &[Route] = &[
         hold: 15000,
     },
     Route {
+        guarantees: Guarantees::DIRECT,
         provider: "kimi",
         model: "kimi-k3.1-pro",
         secret: "MOONSHOT_API_KEY",
@@ -221,6 +247,7 @@ pub const ROUTES: &[Route] = &[
         hold: 30000,
     },
     Route {
+        guarantees: Guarantees::DIRECT,
         provider: "qwen",
         model: "qwen3.6-flash",
         secret: "DASHSCOPE_API_KEY",
@@ -228,6 +255,7 @@ pub const ROUTES: &[Route] = &[
         hold: 15000,
     },
     Route {
+        guarantees: Guarantees::DIRECT,
         provider: "amazon",
         model: "global.amazon.ergo-1.0",
         secret: "AWS_BEARER_TOKEN_BEDROCK",
@@ -235,6 +263,7 @@ pub const ROUTES: &[Route] = &[
         hold: 15000,
     },
     Route {
+        guarantees: Guarantees::DIRECT,
         provider: "anthropic",
         model: "claude-haiku-4-5-20251001",
         secret: "ANTHROPIC_API_KEY",
@@ -242,6 +271,7 @@ pub const ROUTES: &[Route] = &[
         hold: 15000,
     },
     Route {
+        guarantees: Guarantees::DIRECT,
         provider: "google",
         model: "gemini-3.1-flash-lite",
         secret: "GEMINI_API_KEY",
@@ -249,6 +279,7 @@ pub const ROUTES: &[Route] = &[
         hold: 10000,
     },
     Route {
+        guarantees: Guarantees::DIRECT,
         provider: "openai",
         model: crate::embeddings::MODEL,
         secret: "OPENAI_API_KEY",
@@ -256,6 +287,7 @@ pub const ROUTES: &[Route] = &[
         hold: 2000,
     },
     Route {
+        guarantees: Guarantees::DIRECT,
         provider: "google",
         model: FLASH_LITE_35,
         secret: "GEMINI_API_KEY",
