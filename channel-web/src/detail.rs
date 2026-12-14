@@ -253,8 +253,7 @@ fn header(m: &Value) {
     let name = s(&m["name"]);
     doc().set_title(&format!("{name} · Channel"));
     let h = el("h1", name);
-    let logos: Value =
-        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/logos.json"))).unwrap();
+    let logos: Value = serde_json::from_str(include_str!("logos.json")).unwrap();
     if let Some(src) = logos[id.split('/').next().unwrap_or("").trim_start_matches('~')].as_str() {
         let img = el("img", "");
         attr(&img, "src", &format!("/model-logos/{src}"));

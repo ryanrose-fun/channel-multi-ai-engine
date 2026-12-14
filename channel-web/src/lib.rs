@@ -482,6 +482,7 @@ mod home;
 mod navigation;
 mod plans;
 mod rim;
+mod stages;
 #[wasm_bindgen(start)]
 pub fn start() {
     let site = doc().get_element_by_id("main-nav").is_some();
@@ -499,6 +500,7 @@ pub fn start() {
     }
     if doc().get_element_by_id("hero-phrase").is_some() {
         home::start();
+        stages::start();
         rim::start();
     }
     if site {

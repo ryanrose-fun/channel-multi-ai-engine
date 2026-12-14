@@ -147,8 +147,7 @@ fn empty() -> String {
 fn render(models: &[&Value], limit: usize) {
     let rows = get("#rows");
     rows.set_text_content(None);
-    let logos: Value =
-        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/logos.json"))).unwrap();
+    let logos: Value = serde_json::from_str(include_str!("logos.json")).unwrap();
     let money = formatter(Some("en-US"), r#"{"maximumFractionDigits":5}"#);
     let compact = formatter(
         Some("en"),

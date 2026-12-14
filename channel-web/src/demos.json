@@ -1,0 +1,401 @@
+{
+  "workflowProviders": {
+    "gpt": [
+      "openai",
+      "OpenAI"
+    ],
+    "embeddings": [
+      "openai",
+      "OpenAI"
+    ],
+    "ministral": [
+      "mistralai",
+      "Mistral AI"
+    ],
+    "claude": [
+      "anthropic",
+      "Anthropic"
+    ],
+    "deepseek": [
+      "deepseek",
+      "DeepSeek"
+    ],
+    "speech": [
+      "elevenlabs",
+      "ElevenLabs"
+    ]
+  },
+  "categories": [
+    "Text",
+    "Image",
+    "Video",
+    "Speech",
+    "Transcription",
+    "Embeddings",
+    "Rerank",
+    "Decisions",
+    "Audio"
+  ],
+  "icons": [
+    "M4 5h16M12 5v15M8 20h8",
+    "M3 4h18v16H3z M4 17l5-5 4 4 3-3 5 5 M15 8h1",
+    "M3 6h12v12H3z M15 10l6-3v10l-6-3",
+    "M4 10v4 M8 6v12 M12 3v18 M16 7v10 M20 10v4",
+    "M9 5a3 3 0 016 0v7a3 3 0 01-6 0z M5 12a7 7 0 0014 0 M12 19v3",
+    "M12 2l8 5-8 5-8-5z M4 8v8l8 5 8-5V8 M12 12v9",
+    "M7 20V4 M3 8l4-4 4 4 M17 4v16 M13 16l4 4 4-4",
+    "M12 2l9 10-9 10-9-10z M9 12l2 2 4-5",
+    "M3 11v2 M7 7v10 M11 4v16 M15 8v8 M19 6v12"
+  ],
+  "flows": [
+    {
+      "name": "Document to report",
+      "note": "Reading 40 pages is cheap work. Writing the report is not.",
+      "steps": [
+        {
+          "task": "Read the PDF",
+          "model": "gpt-5.4-nano",
+          "why": "fast and cheap for long reading",
+          "out": "40 pages read. 212 figures found.",
+          "cost": 0.003,
+          "prem": 0.09,
+          "ms": 900
+        },
+        {
+          "task": "Extract key facts",
+          "model": "ministral-3-14b",
+          "why": "EU hosted, good for private data",
+          "out": "Revenue up 12%. Two supplier risks. Launch moved to March.",
+          "cost": 0.004,
+          "prem": 0.05,
+          "ms": 1100
+        },
+        {
+          "task": "Write the report",
+          "model": "claude-sonnet-5.5",
+          "why": "strongest writing for the draft",
+          "out": "Q4 saw steady growth, but two supplier risks need attention before the March launch.",
+          "cost": 0.041,
+          "prem": 0.08,
+          "ms": 4200
+        },
+        {
+          "task": "Check every figure",
+          "model": "gpt-5.4-mini",
+          "why": "a quick second pair of eyes",
+          "out": "All 9 figures match the source. 1 typo fixed.",
+          "cost": 0.006,
+          "prem": 0.04,
+          "ms": 1300
+        }
+      ]
+    },
+    {
+      "name": "Support inbox",
+      "note": "Most tickets need sorting and lookup. Only the reply needs polish.",
+      "steps": [
+        {
+          "task": "Triage and tag",
+          "model": "gpt-5.4-nano",
+          "why": "instant labels at tiny cost",
+          "out": "Billing · duplicate charge · urgent",
+          "cost": 0.001,
+          "prem": 0.03,
+          "ms": 400
+        },
+        {
+          "task": "Find the answer",
+          "model": "embeddings-3",
+          "why": "search the help centre by meaning",
+          "out": "Matched: \"Refunds for duplicate charges\" (94%)",
+          "cost": 0.0004,
+          "prem": 0.02,
+          "ms": 300
+        },
+        {
+          "task": "Draft the reply",
+          "model": "claude-sonnet-5.5",
+          "why": "warm, clear tone for customers",
+          "out": "Hi Sam, thanks for flagging this. We found the duplicate charge and have refunded it.",
+          "cost": 0.018,
+          "prem": 0.05,
+          "ms": 2400
+        },
+        {
+          "task": "Strip personal data",
+          "model": "ministral-3-14b",
+          "why": "runs on EU hosting",
+          "out": "Card ending removed. Email kept for sending.",
+          "cost": 0.002,
+          "prem": 0.03,
+          "ms": 700
+        }
+      ]
+    },
+    {
+      "name": "Contract review",
+      "note": "A hard judgement call is worth a top model. The rest is not.",
+      "steps": [
+        {
+          "task": "Extract the clauses",
+          "model": "ministral-3-14b",
+          "why": "reliable structured output",
+          "out": "31 clauses found. 4 renewal and liability terms.",
+          "cost": 0.006,
+          "prem": 0.12,
+          "ms": 1500
+        },
+        {
+          "task": "Flag the risks",
+          "model": "claude-opus-5.5",
+          "why": "best reasoning for edge cases",
+          "out": "Clause 14 caps liability below the contract value. Auto renewal gives only 7 days notice.",
+          "cost": 0.11,
+          "prem": 0.11,
+          "ms": 6800
+        },
+        {
+          "task": "Summarise for the client",
+          "model": "gpt-5.4-mini",
+          "why": "plain English at low cost",
+          "out": "Two points need negotiating: the liability cap and the renewal notice period.",
+          "cost": 0.007,
+          "prem": 0.05,
+          "ms": 1200
+        }
+      ]
+    },
+    {
+      "name": "Sales call",
+      "note": "Speech, summaries and form filling each have a specialist.",
+      "steps": [
+        {
+          "task": "Transcribe the call",
+          "model": "speech-to-text-2",
+          "why": "built for audio, priced by the minute",
+          "out": "38 minutes transcribed, 2 speakers.",
+          "cost": 0.02,
+          "prem": 0.14,
+          "ms": 3100
+        },
+        {
+          "task": "Summarise the call",
+          "model": "deepseek-v4.1-flash",
+          "why": "very low cost for bulk text",
+          "out": "Buyer wants a pilot in January and needs sign off from finance.",
+          "cost": 0.002,
+          "prem": 0.06,
+          "ms": 1000
+        },
+        {
+          "task": "Update the CRM",
+          "model": "gpt-5.4-nano",
+          "why": "fills fields in a flash",
+          "out": "Stage: pilot. Close date: 30 Jan. Owner: Sam.",
+          "cost": 0.001,
+          "prem": 0.03,
+          "ms": 380
+        },
+        {
+          "task": "Write the follow up",
+          "model": "claude-sonnet-5.5",
+          "why": "personal, persuasive writing",
+          "out": "Thanks for your time today. As promised, here is a short plan for the January pilot.",
+          "cost": 0.015,
+          "prem": 0.04,
+          "ms": 2200
+        }
+      ]
+    },
+    {
+      "name": "Invoice processing",
+      "note": "Pull data cheaply. Only escalate the odd ones.",
+      "steps": [
+        {
+          "task": "Read the invoice",
+          "model": "gpt-5.4-nano",
+          "why": "cheap vision and text",
+          "out": "Supplier, date, 14 line items, total £2,480.",
+          "cost": 0.002,
+          "prem": 0.06,
+          "ms": 600
+        },
+        {
+          "task": "Match to the order",
+          "model": "ministral-3-8b",
+          "why": "simple matching, nothing more needed",
+          "out": "Matched PO-1182. 1 price difference.",
+          "cost": 0.001,
+          "prem": 0.03,
+          "ms": 500
+        },
+        {
+          "task": "Explain the difference",
+          "model": "claude-sonnet-5.5",
+          "why": "clear note for the finance team",
+          "out": "Line 9 is £40 higher than the order. Supplier added freight. Approve or query.",
+          "cost": 0.012,
+          "prem": 0.04,
+          "ms": 2000
+        }
+      ]
+    }
+  ],
+  "seq": [
+    [
+      0,
+      840,
+      0.04
+    ],
+    [
+      2,
+      2100,
+      0.92
+    ],
+    [
+      3,
+      530,
+      0.11
+    ],
+    [
+      1,
+      1200,
+      0.07
+    ],
+    [
+      0,
+      3300,
+      0.06
+    ],
+    [
+      3,
+      760,
+      0.15
+    ],
+    [
+      2,
+      1500,
+      0.64
+    ],
+    [
+      1,
+      410,
+      0.03
+    ],
+    [
+      0,
+      980,
+      0.02
+    ],
+    [
+      3,
+      2400,
+      0.48
+    ],
+    [
+      2,
+      880,
+      0.37
+    ],
+    [
+      1,
+      1750,
+      0.1
+    ]
+  ],
+  "mods": [
+    {
+      "name": "gpt-5.4-mini",
+      "prov": "OpenAI",
+      "zdr": true,
+      "tools": true,
+      "eu": false,
+      "ds": false
+    },
+    {
+      "name": "claude-haiku-4-5",
+      "prov": "Anthropic",
+      "zdr": true,
+      "tools": true,
+      "eu": false,
+      "ds": false
+    },
+    {
+      "name": "gemini-3.1-flash-lite",
+      "prov": "Google",
+      "zdr": false,
+      "tools": true,
+      "eu": false,
+      "ds": false
+    },
+    {
+      "name": "ministral-3-14b",
+      "prov": "Mistral",
+      "zdr": true,
+      "tools": true,
+      "eu": true,
+      "ds": false
+    },
+    {
+      "name": "ministral-3-8b",
+      "prov": "Mistral",
+      "zdr": true,
+      "tools": false,
+      "eu": true,
+      "ds": false
+    },
+    {
+      "name": "deepseek-v4.1-flash",
+      "prov": "DeepSeek",
+      "zdr": false,
+      "tools": true,
+      "eu": false,
+      "ds": true
+    }
+  ],
+  "ruleDefs": [
+    [
+      "zdr",
+      "Require zero data retention",
+      "Providers must not store your prompts"
+    ],
+    [
+      "tools",
+      "Require tool calling",
+      "Models must support function calls"
+    ],
+    [
+      "eu",
+      "EU hosting only",
+      "Requests stay on EU infrastructure"
+    ],
+    [
+      "block",
+      "Block DeepSeek",
+      "Never route to this provider"
+    ]
+  ],
+  "tasks": [
+    {
+      "title": "Meeting notes",
+      "model": "ministral-3-14b",
+      "usage": "212 in · 58 out · $0.0004 · 640 ms",
+      "req": "POST /v1/chat\nmodel: auto\npolicy: eu-only\n\nTurn this transcript into an action list:\n\"Priya sends the revised quote on Friday. Sam books the depot visit. We confirm the launch date next call.\"",
+      "res": "Actions\n1. Priya: send revised quote by Friday\n2. Sam: book the depot visit\n3. Team: confirm launch date on next call"
+    },
+    {
+      "title": "Code review",
+      "model": "claude-sonnet-5.5",
+      "usage": "348 in · 96 out · $0.0031 · 1.4 s",
+      "req": "POST /v1/chat\nmodel: auto\nprefer: quality\n\nReview this change and draft feedback:\n- parseDate() now returns null on bad input\n- no test added",
+      "res": "Looks good overall.\n1. Add a test for the null return.\n2. Check callers handle null before use.\n3. Consider a clearer error than null."
+    },
+    {
+      "title": "Support desk",
+      "model": "gpt-5.4-mini",
+      "usage": "120 in · 44 out · $0.0002 · 520 ms",
+      "req": "POST /v1/chat\nmodel: auto\nprefer: speed\n\nDraft a reply for a human to review:\n\"My invoice shows two charges for November.\"",
+      "res": "Hi, thanks for flagging this. I can see two November charges and have asked billing to check them. We will confirm within one working day."
+    }
+  ]
+}
