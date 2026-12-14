@@ -2,3 +2,6 @@
 cloudflare-public/docs/*.html -text whitespace=cr-at-eol
 cloudflare-public/docs/*.txt -text whitespace=cr-at-eol
 cloudflare-public/docs/stock-lookup.rs text eol=lf
+
+# Include Rust sources across the native and WebAssembly crates in GitHub statistics.
+*.rs linguist-language=Rust linguist-detectable=true
