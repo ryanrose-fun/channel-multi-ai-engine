@@ -567,3 +567,454 @@ fn routing_order_filtering_and_dispatch() {
         ["google"]
     );
 }
+
+impl Worker {
+    fn with_client() -> (Self, String, String) {
+        let mut w = Self::configured(&["--two-providers"]);
+        let owner = format!("ch_{}", "2".repeat(64));
+        w.sql(
+            "INSERT INTO wallets(agency,available) VALUES('a',1000000)",
+            json!([]),
+        );
+        w.sql(
+            "INSERT INTO channel_keys(digest,agency) VALUES(?,'a')",
+            json!([format!("{:x}", Sha256::digest(&owner))]),
+        );
+        let client = w.call(&owner, "POST", "clients", json!({"name":"demo"}), 201);
+        (w, owner, client["key"].as_str().unwrap().to_owned())
+    }
+}
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn dropped_provider_and_month_boundary() {
+    use std::{io::Read, net::TcpListener, time::Duration};
+    let (mut w, owner, client) = Worker::with_client();
+    let key = &client;
+    w.call(
+        &owner,
+        "POST",
+        "presets",
+        json!({"slug":"local","config":{"model":"gpt-5.4-mini","max_tokens":8}}),
+        200,
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    w.send(json!({"provider":{"port":port}}));
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(&stream);
+        let mut size = None;
+        for line in reader.by_ref().lines() {
+            let line = line.unwrap();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                size = Some(n.trim().parse::<usize>().unwrap());
+            }
+        }
+        let mut data = vec![0; size.unwrap()];
+        reader.read_exact(&mut data).unwrap();
+        let payload: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(payload["model"], "gpt-5.4-mini");
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"usage\":").unwrap();
+    });
+    let failure=w.send(json!({"path":"/v1/chat/completions","method":"POST","headers":{"authorization":format!("Bearer {key}"),"content-type":"application/json","x-title":"Synthetic reader"},"body":{"preset":"local","messages":[{"role":"user","content":"Test"}]}}));
+    assert_eq!(failure["status"], 502, "{failure}");
+    assert_eq!(
+        w.send(json!({"provider":{}})),
+        json!(["api.frankfurter.dev", "api.openai.com"])
+    );
+    server.join().unwrap();
+    assert_eq!(failure["headers"]["x-should-retry"], "false");
+    let receipt: Value = serde_json::from_str(failure["text"].as_str().unwrap()).unwrap();
+    assert_eq!(receipt["billing_status"], "pending");
+    let id = receipt["request"].as_str().unwrap();
+    assert_eq!(failure["headers"]["x-channel-request-id"], id);
+    let path = &format!("generation?id={id}");
+    let hold = &w.get(key, path, 200)["data"];
+    assert_eq!(hold["status"], "pending");
+    assert_eq!(hold["app_title"], "Synthetic reader");
+    assert_eq!(hold["serving_provider"], Value::Null);
+    assert_eq!(hold["held_micro_gbp"], 10000);
+    assert_eq!(hold["micro_gbp"], Value::Null);
+    w.send(json!({"ticks":1}));
+    let statement = w.get(key, "statement", 200);
+    assert_eq!(statement["requests"].as_array().unwrap().len(), 1);
+    assert_eq!(statement["requests"][0]["request"], id);
+    assert_eq!(statement["requests"][0]["status"], "pending");
+    assert_eq!(statement["requests"][0]["micro_gbp"], Value::Null);
+    assert_eq!(statement["total_held_micro_gbp"], 10000);
+    for k in ["total_usd_nano", "total_micro_eur", "total_micro_gbp"] {
+        assert_eq!(statement[k], 0, "{statement}");
+    }
+    assert_eq!(w.wallet(), json!([{"available":990000,"held":10000}]));
+    assert_eq!(
+        w.get(&owner, "credits", 200),
+        json!({"currency":"GBP","trial_granted_micro_gbp":0,"available_micro_gbp":990000,"held_micro_gbp":10000,"settled_usage_micro_gbp":0})
+    );
+    w.sql(
+        "UPDATE reservations SET recorded_at='2001-01-31 23:59:59' WHERE request=?",
+        json!([id]),
+    );
+    for query in [
+        "month=2026-13",
+        "month=2026-1",
+        "month=2026-01&month=2026-02",
+    ] {
+        w.get(key, &format!("statement?{query}"), 400);
+    }
+    let historical = "statement?month=2001-01";
+    assert_eq!(
+        w.get(key, historical, 200)["requests"][0]["status"],
+        "pending"
+    );
+    w.send(json!({"ticks":2}));
+    assert_eq!(w.get(key, historical, 200)["requests"], json!([]));
+    let statement = w.get(key, "statement", 200);
+    assert_eq!(statement["requests"].as_array().unwrap().len(), 1);
+    assert_eq!(statement["requests"][0]["status"], "released");
+    assert_eq!(statement["requests"][0]["micro_gbp"], 0);
+    assert_eq!(statement["total_held_micro_gbp"], 0);
+    assert_eq!(statement["total_micro_gbp"], 0);
+    let released = &w.get(key, path, 200)["data"];
+    assert_eq!(released["status"], "released");
+    assert_eq!(released["held_micro_gbp"], 0);
+    assert_eq!(released["micro_gbp"], 0);
+    assert_eq!(
+        w.sql("SELECT count(*) n FROM settlements", json!([]))[0]["n"],
+        1
+    );
+    assert_eq!(w.wallet(), json!([{"available":1000000,"held":0}]));
+}
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn catalogue_support_and_routing_guide() {
+    let (mut w, owner, client) = Worker::with_client();
+    let key = &client;
+    let data = |w: &mut Worker, path: &str| w.get(key, path, 200)["data"].clone();
+    assert_eq!(
+        data(&mut w, "models/user?enforce_distillable_text=true"),
+        json!([])
+    );
+    assert_eq!(
+        data(&mut w, "models?enforce_distillable_text=false"),
+        data(&mut w, "models")
+    );
+    w.get(
+        key,
+        "models?enforce_distillable_text=true&enforce_distillable_text=false",
+        400,
+    );
+    let invoice = "models/user?endpoints=/v1/chat/completions&input_modalities=text&response_format=json_schema&max_price=3&max_output_price=15&sort=pricing-low-to-high";
+    let eligible = data(&mut w, invoice);
+    let rows = eligible.as_array().unwrap();
+    assert!(!rows.is_empty());
+    for entry in rows {
+        assert!(
+            entry["supported_parameters"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("structured_outputs"))
+        );
+        for (k, max) in [("prompt", 3.), ("completion", 15.)] {
+            assert!(
+                entry["pricing"][k]
+                    .as_str()
+                    .unwrap()
+                    .parse::<f64>()
+                    .unwrap()
+                    * 1e6
+                    <= max
+            );
+        }
+        assert!(
+            entry["qualified_id"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{}/", entry["owned_by"].as_str().unwrap()))
+        );
+    }
+    assert_eq!(
+        data(&mut w, &invoice.replace("max_price=3", "max_price=0")),
+        json!([])
+    );
+    let messages = |w: &mut Worker, param: &str| {
+        data(
+            w,
+            &format!("models/user?endpoints=/v1/messages&supported_parameters={param}"),
+        )
+    };
+    let stops = messages(&mut w, "stop_sequences");
+    assert_eq!(stops, messages(&mut w, "stop"));
+    assert!(!stops.as_array().unwrap().is_empty());
+    assert!(stops.as_array().unwrap().iter().all(|r| {
+        r["supported_parameters"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("stop"))
+    }));
+    assert_eq!(messages(&mut w, "stream"), json!([]));
+    let ticket = w.call(
+        &owner,
+        "POST",
+        "support",
+        json!({"message":"Synthetic billing question"}),
+        201,
+    );
+    let id = ticket["id"].as_str().unwrap();
+    assert_eq!(
+        w.get(&owner, &format!("support?id={id}"), 200)["ticket"]["message"],
+        "Synthetic billing question"
+    );
+    w.sql("INSERT INTO wallets(agency) VALUES('other')", json!([]));
+    w.sql(
+        "INSERT INTO support_tickets(id,agency,message) VALUES('other-ticket','other','Private')",
+        json!([]),
+    );
+    w.get(&owner, "support?id=other-ticket", 404);
+    let tickets = w.get(&owner, "support", 200);
+    assert_eq!(tickets["tickets"].as_array().unwrap().len(), 1);
+    assert_eq!(tickets["tickets"][0]["id"], id);
+    for path in ["support", "credits"] {
+        w.get(key, path, 403);
+    }
+    assert_eq!(
+        w.get(key, "key", 200),
+        json!({"data":{"client":"demo","scope":"client","is_management_key":false,"expires_at":null}})
+    );
+    w.call(key, "POST", "key", json!({}), 405);
+    let expiry = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+        + 3600;
+    w.sql(
+        "UPDATE channel_keys SET expires_at=? WHERE client='demo'",
+        json!([expiry]),
+    );
+    assert_eq!(
+        data(&mut w, "key")["expires_at"],
+        chrono::DateTime::from_timestamp(expiry, 0)
+            .unwrap()
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
+    w.sql(
+        "UPDATE channel_keys SET expires_at=NULL WHERE client='demo'",
+        json!([]),
+    );
+    let providers = data(&mut w, "providers");
+    let provider = |name: &str| {
+        providers
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["slug"] == name)
+            .unwrap()
+    };
+    assert_eq!(
+        provider("openai")["embedding_models"],
+        json!(["text-embedding-3-small"])
+    );
+    assert_eq!(provider("openai")["models"], json!(["gpt-5.4-mini"]));
+    assert_eq!(provider("google")["embedding_models"], json!([]));
+    assert_eq!(
+        data(&mut w, "model/openai/text-embedding-3-small")["endpoints"],
+        json!(["/v1/embeddings"])
+    );
+    let clock = "strict=true&supported_hosted_tools=openrouter%3Adatetime";
+    assert_eq!(
+        data(&mut w, &format!("models?{clock}"))[0]["owned_by"],
+        "openai"
+    );
+    assert_eq!(data(&mut w, &format!("models/count?{clock}"))["count"], 1);
+    assert_eq!(
+        data(&mut w, &format!("models?{clock}&provider=google")),
+        json!([])
+    );
+    for row in data(&mut w, "models?output_modalities=all")
+        .as_array()
+        .unwrap()
+    {
+        let supported = row
+            .get("supported_hosted_tools")
+            .cloned()
+            .unwrap_or(json!([]));
+        assert_eq!(
+            supported,
+            if row["supported_parameters"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("tools"))
+            {
+                json!(["openrouter:datetime"])
+            } else {
+                json!([])
+            }
+        );
+    }
+    for (path, expected) in [
+        ("models?q=GPT&providers=OpenAI,Google", vec!["openai"]),
+        ("models/user?q=GPT&providers=Google", vec![]),
+        ("models?provider=google&q=FLASH", vec!["google"]),
+        ("models?min_price=0.25&max_price=0.25", vec!["google"]),
+        ("models/user?min_price=0.5", vec!["openai"]),
+        ("models?max_price=0", vec![]),
+        ("models?model_authors=Google,Anthropic", vec!["google"]),
+        ("models/user?model_authors=openai&providers=Google", vec![]),
+        (
+            "models?model_authors=OpenAI&output_modalities=embeddings",
+            vec!["openai"],
+        ),
+        (
+            "models?min_output_price=1.5&max_output_price=1.5",
+            vec!["google"],
+        ),
+        ("models/user?min_output_price=4&max_price=0.25", vec![]),
+        (
+            "models?output_modalities=all&max_output_price=0",
+            vec!["openai"],
+        ),
+        ("models?sort=pricing-low-to-high&limit=1", vec!["google"]),
+        (
+            "models/user?sort=pricing-low-to-high&limit=1&offset=1",
+            vec!["openai"],
+        ),
+        ("models?q=gpt&offset=1", vec![]),
+    ] {
+        let found = data(&mut w, path);
+        assert_eq!(
+            found
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["owned_by"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected,
+            "{path}"
+        );
+    }
+    for (filter, n) in [
+        ("q=GPT&providers=Google", 0),
+        ("max_price=0.25", 1),
+        ("min_output_price=4.5", 1),
+        ("offset=2&limit=1", 2),
+    ] {
+        assert_eq!(data(&mut w, &format!("models/count?{filter}"))["count"], n);
+    }
+    for endpoint in ["models", "models/count"] {
+        for filter in [
+            "q=gpt&q=claude",
+            "sort=pricing-low-to-high&sort=pricing-high-to-low",
+        ] {
+            w.get(key, &format!("{endpoint}?strict=true&{filter}"), 400);
+        }
+    }
+    for q in [
+        "min_output_price=2&max_output_price=1",
+        "limit=0",
+        "limit=1001",
+        "offset=-1",
+        "limit=2.5",
+        "offset=",
+        "limit=1&limit=2",
+        "max_price=-1",
+        "min_price=",
+        "max_price=Infinity",
+        "min_price=1&max_price=.5",
+        "max_price=0&max_price=1",
+    ] {
+        w.get(key, &format!("models?{q}"), 400);
+    }
+    let routers = w.send(json!({"path":"/v1/routers","method":"GET"}));
+    assert_eq!(
+        serde_json::from_str::<Value>(routers["text"].as_str().unwrap()).unwrap()["data"],
+        json!([{"id":"channel/auto","strategy":"price","supported_cost_tiers":["low"],"available":true,"models":["gemini-3.1-flash-lite","gpt-5.4-mini"]}])
+    );
+    w.call(key, "POST", "routers", json!({}), 405);
+    let preview = |w: &mut Worker, body: Value| w.call(key, "POST", "routing/preview", body, 200);
+    let routes = |v: &Value| {
+        v["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["provider"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let fallback = preview(
+        &mut w,
+        json!({"models":["gpt-5.4-mini","claude-haiku-4-5-20251001"],"messages":[{"role":"user","content":"Hello"}]}),
+    );
+    assert_eq!(routes(&fallback), ["openai"]);
+    assert_eq!(fallback["maximum_hold_micro_gbp"], 10000);
+    let guide = include_str!("../../cloudflare-public/docs/routing.html");
+    let samples: Vec<_> = guide
+        .split("<pre")
+        .skip(1)
+        .filter_map(|s| {
+            let (attrs, tail) = s.split_once('>')?;
+            if !attrs.is_empty() && !attrs.starts_with(' ') {
+                return None;
+            }
+            let raw = tail
+                .split_once("</pre>")
+                .unwrap()
+                .0
+                .replace("<code>", "")
+                .replace("</code>", "");
+            Some(serde_json::from_str::<Value>(&raw).unwrap())
+        })
+        .collect();
+    let expected = [
+        vec!["google"],
+        vec!["google"],
+        vec!["google", "openai"],
+        vec!["openai", "google"],
+        vec!["google"],
+        vec!["openai"],
+        vec!["google", "openai"],
+    ];
+    assert_eq!(samples.len(), expected.len());
+    for (mut b, providers) in samples.into_iter().zip(expected) {
+        let plan = preview(&mut w, b.clone());
+        assert_eq!(routes(&plan), providers);
+        if b["plugins"]
+            .as_array()
+            .is_some_and(|p| p.iter().any(|v| v["cost_tier"] == "low"))
+        {
+            let d = &plan["routing_decision"];
+            assert_eq!(d["cost_tier"], "low");
+            assert_eq!(d["output_token_budget"], b["max_tokens"]);
+            let n = b["messages"].to_string().len().div_ceil(4) as u64;
+            assert_eq!(d["estimated_input_tokens"], n);
+            for price in d["price_comparison"].as_array().unwrap() {
+                assert_eq!(
+                    price["estimated_cost_usd_nano"],
+                    n * price["input_usd_nano_per_token"].as_u64().unwrap()
+                        + b["max_tokens"].as_u64().unwrap()
+                            * price["output_usd_nano_per_token"].as_u64().unwrap()
+                );
+            }
+        }
+        if b["provider"]["sort"]["partition"] == "model" {
+            b["provider"]["sort"]["partition"] = json!("none");
+            for allow in [true, false] {
+                b["provider"]["allow_fallbacks"] = json!(allow);
+                assert_eq!(
+                    routes(&preview(&mut w, b.clone())),
+                    if allow {
+                        vec!["google", "openai"]
+                    } else {
+                        vec!["google"]
+                    }
+                );
+            }
+        }
+    }
+    assert_eq!(w.wallet(), json!([{"available":1000000,"held":0}]));
+}

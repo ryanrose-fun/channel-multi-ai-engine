@@ -9,10 +9,14 @@ let demand=false,openaiStatus=200,rejectClock=false;
 let streamSeq=0,interrupt=false;
 let pauseStream=false,releaseStream;
 const calls=[];
+let fixturePort;
 let oauthEmail='OAuth@Example.invalid',verified=true,challenge;
 const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/index.js'},{type:'CompiledWasm',path:'rust-gateway/build/index_bg.wasm'}],compatibilityDate:'2025-09-01',r2Buckets:['MODEL_FILES'],d1Databases:['DB'],bindings:{CHANNEL_APP_ORIGIN:'https://local.test',GITHUB_CLIENT_ID:'github-id',GITHUB_CLIENT_SECRET:'github-secret',GOOGLE_CLIENT_ID:'google-id',GOOGLE_CLIENT_SECRET:'google-secret',REVOLUT_SECRET:'test',CHANNEL_LIVE_PROVIDERS:'enabled',OPENAI_API_KEY:'mock',ANTHROPIC_API_KEY:'mock',GEMINI_API_KEY:'mock'},outboundService:async req=>{
  const u=new URL(req.url);
  calls.push(u.hostname);
+ if(fixturePort&&u.hostname==='api.openai.com'){
+   return fetch('http://127.0.0.1:'+fixturePort+u.pathname,{method:req.method,body:await req.text(),redirect:'error'});
+ }
  if(['oauth2.googleapis.com','github.com'].includes(u.hostname)){
    const form=new URLSearchParams(await req.text());
    const provider=u.hostname==='github.com'?'github':'google';
@@ -123,6 +127,7 @@ const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/ind
  return new Response(null,{status:403})
 }};
 (async()=>{
+if(process.argv.includes('--two-providers'))delete worker.bindings.ANTHROPIC_API_KEY;
 if(process.argv.includes('--sandbox')){
  worker.bindings.REVOLUT_MODE='sandbox';
  for(const k of ['OPENAI_API_KEY','GEMINI_API_KEY','ANTHROPIC_API_KEY'])if(!process.argv.includes(k))delete worker.bindings[k];
@@ -141,6 +146,7 @@ if(process.argv.includes('--bridge')){
  for await(const line of lines){
   const {sql,args=[],path,method,headers,body,ticks,order,patch,provider}=JSON.parse(line);
   if(provider){
+   fixturePort=provider.port;
    openaiStatus=provider.status??200;
    interrupt=provider.interrupt??false;
    console.log(JSON.stringify(calls.splice(0)));

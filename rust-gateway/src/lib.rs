@@ -3212,7 +3212,7 @@ async fn key_introspection(
         .await?;
     let expires_at = owner.expires_at.and_then(|seconds| {
         chrono::DateTime::from_timestamp(seconds, 0)
-            .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
     });
     let client = owner.client;
     let body = json!({"data":{

@@ -160,3 +160,17 @@ fn streamed_tool_arguments_reassembled() {
     assert_eq!(c["message"]["tool_calls"][0]["function"]["arguments"], args);
     assert!(c["message"]["content"].is_null());
 }
+
+#[test]
+fn developer_instruction_must_be_first_and_unique() {
+    let developer = json!({"role":"developer","content":"Use British English."});
+    let system = json!({"role":"system","content":"Use British English."});
+    let prepared = prepare(&json!({"messages":[developer,question()]})).unwrap();
+    assert_eq!(prepared.body["messages"], json!([system, question()]));
+    for messages in [
+        json!([question(), developer, question()]),
+        json!([system, developer, question()]),
+    ] {
+        assert!(prepare(&json!({"messages":messages})).is_err());
+    }
+}
