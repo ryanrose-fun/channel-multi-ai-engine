@@ -2916,11 +2916,16 @@ async fn fixture_chat(
             limit,
             Date::now().as_millis() / 1000,
         );
+        let invalid_call = data["code"] == "invalid_provider_tool_call";
+        let status = if invalid_call { 502 } else { status };
         let mut out = Response::from_json(&data)?.with_status(status);
         for name in ["x-channel-request-id", "retry-after", "x-should-retry"] {
             if let Some(v) = response.headers().get(name)? {
                 out.headers_mut().set(name, &v)?;
             }
+        }
+        if invalid_call {
+            out.headers_mut().set("x-should-retry", "false")?;
         }
         out.headers_mut().set("Cache-Control", "no-store")?;
         return Ok(Some(out));

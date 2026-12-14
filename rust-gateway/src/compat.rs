@@ -1,3 +1,5 @@
+#[path = "messages.rs"]
+mod anthropic;
 use serde_json::{Value, json};
 
 fn text(value: &Value, types: &[&str], separator: &str) -> Result<String, &'static str> {
@@ -50,6 +52,11 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
         m.keys().any(|k| {
             !fields.contains(&k.as_str())
                 && !matches!(k.as_str(), "provider" | "models" | "plugins")
+                && !(messages
+                    && matches!(
+                        k.as_str(),
+                        "temperature" | "top_p" | "stop_sequences" | "tools" | "tool_choice"
+                    ))
                 && (messages || k != "preset")
         })
     }) || b.get("store").is_some_and(|s| s != false)
@@ -91,9 +98,11 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
             if !matches!(role, "assistant" | "user") && (messages || !instruction) {
                 return Err("Invalid message role");
             }
-            let types: &[&str] = if messages {
-                &["text"]
-            } else if role == "assistant" {
+            if messages {
+                anthropic::turn(item, &mut turns)?;
+                continue;
+            }
+            let types: &[&str] = if role == "assistant" {
                 &["output_text", "text"]
             } else {
                 &["input_text", "text"]
@@ -127,6 +136,14 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
                 .ok_or("Supply a positive token limit")?
         )
     }
+    if messages {
+        anthropic::options(b, &mut out)?;
+        for k in ["temperature", "top_p"] {
+            if let Some(v) = b.get(k) {
+                out[k] = v.clone()
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -158,12 +175,7 @@ pub fn reply(path: &str, status: u16, mut v: Value, limit: Option<u64>, now: u64
     let mut usage =
         json!({"input_tokens":u["prompt_tokens"],"output_tokens":u["completion_tokens"]});
     if messages {
-        let stop = match reason {
-            "length" => "max_tokens",
-            "content_filter" => "refusal",
-            _ => "end_turn",
-        };
-        return json!({"id":format!("msg_{id}"),"type":"message","role":"assistant","model":v["model"],"content":[{"type":"text","text":content}],"stop_reason":stop,"stop_sequence":null,"usage":usage,"channel":v["channel"]});
+        return anthropic::result(&v, id, usage);
     }
     let state = if reason == "stop" {
         "completed"
@@ -220,4 +232,30 @@ fn messages() {
         reply(p, 402, json!({"error":"cap"}), None, 0)["error"]["type"],
         "billing_error"
     );
+}
+#[test]
+fn messages_tool_round_trip() {
+    let path = "/v1/messages";
+    let call = json!({"id":"abc","function":{"name":"lookup","arguments":"{}"}});
+    let mut v = json!({"choices":[{"message":{"tool_calls":[call]},"finish_reason":"tool_calls"}],"channel":{"request":"r"}});
+    let reply_data = reply(path, 200, v.clone(), None, 0);
+    assert_eq!(reply_data["stop_reason"], "tool_use");
+    let b = json!({"model":"x","max_tokens":100,"messages":[{"role":"user","content":"go"},{"role":"assistant","content":reply_data["content"]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"abc","content":"ok","is_error":true}]}],"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"tool_choice":{"type":"any","disable_parallel_tool_use":true}});
+    let translated = request(path, &b).unwrap();
+    assert_eq!(
+        translated["messages"][1]["tool_calls"][0]["function"],
+        call["function"]
+    );
+    assert_eq!(translated["messages"][2]["is_error"], true);
+    assert_eq!(translated["tool_choice"], "required");
+    assert_eq!(translated["parallel_tool_calls"], false);
+    v["choices"][0]["message"]["tool_calls"] = json!([call, call]);
+    assert_eq!(
+        reply(path, 200, v.clone(), None, 0)["code"],
+        "invalid_provider_tool_call"
+    );
+    v["choices"][0]["finish_reason"] = json!("length");
+    let truncated = reply(path, 200, v, None, 0);
+    assert_eq!(truncated["stop_reason"], "max_tokens");
+    assert_eq!(truncated["content"][0]["type"], "text");
 }
