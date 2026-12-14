@@ -6,8 +6,11 @@ development only; production bindings and secrets are not configured here.
 
 ## Current route coverage
 
+For optional Google or GitHub sign-in, set `CHANNEL_APP_ORIGIN` to the public HTTPS origin without a trailing slash. Register the corresponding callback at `/auth/oauth/google/callback` or `/auth/oauth/github/callback`. Configure the provider's `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` or `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` as Worker secrets. The default origin is the placeholder `https://app.example.com`. Existing members must sign in before linking a new identity.
+
 | Route | Current behaviour | Evidence |
 |---|---|---|
+| GET /auth/providers and /auth/oauth/{provider}/{start,callback} | Google and GitHub sign-in, PKCE, verified email checks, account linking and session issuance | Local Worker with simulated OAuth providers |
 | `POST /auth/signup`, `/auth/login`, `/auth/logout` | Creates accounts and signs in with the existing PBKDF2-SHA256 password-verifier format via Worker Web Crypto; sessions use the existing seven-day `__Host-channel` Secure/HttpOnly/SameSite=Lax cookie. Signup and login use a D1-backed 10-attempt/minute fixed window keyed by a SHA-256 digest of the Cloudflare edge IP. | Rust password-hash test vector, credential validation tests, and SQLite rate-limit migration smoke test. Worker HTTP and frozen auth acceptance still required. |
 | `GET /v1/tools` | Lists the deterministic hosted datetime tool | Rust unit test |
 | `GET /v1/tools/datetime` | Returns the same tool definition | Rust unit test |

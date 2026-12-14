@@ -9,9 +9,27 @@ let openaiStatus=200,rejectClock=false;
 let streamSeq=0,interrupt=false;
 let pauseStream=false,releaseStream;
 const calls=[];
-const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/index.js'},{type:'CompiledWasm',path:'rust-gateway/build/index_bg.wasm'}],compatibilityDate:'2025-09-01',r2Buckets:['MODEL_FILES'],d1Databases:['DB'],bindings:{REVOLUT_SECRET:'test',CHANNEL_LIVE_PROVIDERS:'enabled',OPENAI_API_KEY:'mock',ANTHROPIC_API_KEY:'mock',GEMINI_API_KEY:'mock'},outboundService:async req=>{
+let oauthEmail='OAuth@Example.invalid',verified=true,challenge;
+const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/index.js'},{type:'CompiledWasm',path:'rust-gateway/build/index_bg.wasm'}],compatibilityDate:'2025-09-01',r2Buckets:['MODEL_FILES'],d1Databases:['DB'],bindings:{CHANNEL_APP_ORIGIN:'https://local.test',GITHUB_CLIENT_ID:'github-id',GITHUB_CLIENT_SECRET:'github-secret',GOOGLE_CLIENT_ID:'google-id',GOOGLE_CLIENT_SECRET:'google-secret',REVOLUT_SECRET:'test',CHANNEL_LIVE_PROVIDERS:'enabled',OPENAI_API_KEY:'mock',ANTHROPIC_API_KEY:'mock',GEMINI_API_KEY:'mock'},outboundService:async req=>{
  const u=new URL(req.url);
  calls.push(u.hostname);
+ if(['oauth2.googleapis.com','github.com'].includes(u.hostname)){
+   const form=new URLSearchParams(await req.text());
+   const provider=u.hostname==='github.com'?'github':'google';
+   assert.equal(req.method,'POST');
+   assert.equal(form.get('client_id'),provider+'-id');
+   assert.equal(form.get('client_secret'),provider+'-secret');
+   assert.equal(form.get('redirect_uri'),'https://local.test/auth/oauth/'+provider+'/callback');
+   assert.equal(form.get('code'),'a+b');
+   assert.equal(require('node:crypto').createHash('sha256').update(form.get('code_verifier')).digest('base64url'),challenge);
+   return Response.json({access_token:'fixture-access'});
+ }
+ if(['openidconnect.googleapis.com','api.github.com'].includes(u.hostname)){
+   assert.equal(req.headers.get('authorization'),'Bearer fixture-access');
+   if(u.hostname==='openidconnect.googleapis.com')return Response.json({sub:'google-subject',email:oauthEmail,email_verified:verified});
+   if(u.pathname==='/user')return Response.json({id:123});
+   return Response.json([{primary:false,verified:true,email:'ignore@example.invalid'},{primary:true,verified,email:oauthEmail}]);
+ }
  if(u.hostname==='api.openai.com'&&openaiStatus!==200)return Response.json({error:{message:'synthetic'}},{status:openaiStatus,headers:{'Retry-After':'7'}});
  if(u.hostname==='merchant.revolut.com'){
    assert.equal(req.headers.get('Authorization'),'Bearer test');
@@ -115,6 +133,50 @@ await db.prepare("INSERT INTO channel_keys(digest,agency) VALUES(?,'work')").bin
 async function call(path,body,token=key,status=200,headers={},method=body?'POST':'GET'){
  const res=await mf.dispatchFetch('https://local.test/v1/'+path,{method,body:JSON.stringify(body),headers:{authorization:'Bearer '+token,'Content-Type':'application/json',...headers}});
  const text=await res.text();console.log(path,res.status);assert.equal(res.status,status,text.slice(0,260));return path.includes('csv')||status===204?text:JSON.parse(text)
+}
+{
+ const auth=(path,cookie='')=>mf.dispatchFetch('https://local.test/auth/'+path,{redirect:'manual',headers:{cookie}});
+ assert.deepEqual(await (await auth('providers')).json(),{google:true,github:true});
+ assert.equal((await auth('oauth/invalid/start')).status,404);
+ const begin=async(provider,cookie='')=>{
+   const r=await auth('oauth/'+provider+'/start',cookie);
+   assert.equal(r.status,303);
+   const dest=new URL(r.headers.get('location'));
+   assert.equal(dest.hostname,provider==='google'?'accounts.google.com':'github.com');
+   assert.equal(dest.searchParams.get('code_challenge_method'),'S256');
+   challenge=dest.searchParams.get('code_challenge');
+   const ticket=r.headers.get('set-cookie');
+   assert.match(ticket,/Secure; HttpOnly; SameSite=Lax; Max-Age=600/);
+   const state=dest.searchParams.get('state');
+   return (code='&code=a%2Bb',stateValue=state,account=cookie)=>auth('oauth/'+provider+'/callback?state='+stateValue+code,ticket.split(';')[0]+(account?'; '+account:''));
+ };
+ const check=(r,reason='')=>{
+   assert.equal(r.status,303);
+   assert.equal(r.headers.get('location'),'https://local.test/workspace'+(reason?'?auth_error='+reason:''));
+   assert.equal(r.headers.get('referrer-policy'),'no-referrer');
+   assert.match(r.headers.get('set-cookie'),/Max-Age=0/);
+   if(!reason)return r.headers.get('set-cookie').match(/__Host-channel=[a-f0-9]{64}/)[0];
+ };
+ const google=await begin('google');
+ check(await google('&code=a%2Bb','bad'),'expired');
+ check(await google(''),'cancelled');
+ assert.equal(calls.length,0);
+ verified=false;
+ check(await google(),'email');
+ verified=true;
+ const session=check(await (await begin('google'))());
+ const account=await db.prepare("SELECT agency FROM members WHERE email='oauth@example.invalid'").first();
+ assert.ok(account.agency);
+ assert.equal((await db.prepare("SELECT agency FROM sessions WHERE digest=?").bind(digest(session.split('=')[1])).first()).agency,account.agency);
+ check(await (await begin('github'))(),'link');
+ const linking=await begin('github',session);
+ check(await linking(undefined,undefined,''),'expired');
+ check(await linking());
+ assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM oauth_identities WHERE agency=?').bind(account.agency).first()).n,2);
+ oauthEmail='updated@example.invalid';
+ check(await (await begin('github'))());
+ assert.equal(await db.prepare('SELECT agency FROM members WHERE email=?').bind(oauthEmail).first(),null);
+ calls.length=0;
 }
 const client=await call('clients',{name:'demo'},key,201);
 assert.deepEqual((await call('clients')).clients,['demo']);
@@ -303,6 +365,26 @@ await db.prepare("INSERT INTO members(email,agency,salt,verifier) VALUES('fixtur
  await session('account/privacy',{zdr:true,blocked:['unknown']},400);
  await session('account/privacy',{zdr:false,blocked:['openai','openai']});
  assert.deepEqual((await session('account/privacy')).blocked,['openai']);
+ await db.prepare("INSERT INTO wallets(agency) VALUES('child'),('sibling'),('external')").run();
+ await db.prepare("INSERT INTO members VALUES('other@example.invalid','external','salt','verifier')").run();
+ await db.prepare("INSERT INTO account_workspaces VALUES('child','work','Test'),('sibling','work','Other')").run();
+ for(const id of ['work','child'])assert.equal((await session('account/workspaces/'+id)).workspace.agency,id);
+ await session('account/workspaces/external',undefined,404);
+ const rename=async(id,name,origin='https://local.test')=>{
+  const r=await mf.dispatchFetch('https://local.test/v1/account/workspaces/'+id,{method:'PATCH',headers:{origin,cookie:'__Host-channel='+cookie,'content-type':'application/json'},body:JSON.stringify({name})});
+  return r.status;
+ };
+ assert.equal(await rename('child','Other'),409);
+ assert.equal(await rename('external','Changed'),404);
+ assert.equal(await rename('work','Changed'),400);
+ assert.equal(await rename('child','Changed','https://foreign.invalid'),403);
+ assert.equal((await session('account/workspaces/child')).workspace.name,'Test');
+ assert.equal(await rename('child','  Studio  '),200);
+ assert.equal((await session('account/workspaces/child')).workspace.name,'Studio');
+ const childKey='ch_'+'e'.repeat(64);
+ await db.prepare("INSERT INTO channel_keys(digest,agency) VALUES(?,'child')").bind(digest(childKey)).run();
+ assert.deepEqual((await call('guardrails/workspace',undefined,childKey)).blocked,['openai']);
+ assert.equal((await call('models/user',undefined,childKey)).data.some(m=>m.id===body.model),false);
  const policy='guardrails/workspace';
  assert.deepEqual((await call(policy)).blocked,['openai']);
  const visible=async()=> (await call('models/user',undefined,client.key)).data.some(r=>r.id===body.model);

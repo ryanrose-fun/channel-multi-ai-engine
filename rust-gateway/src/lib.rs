@@ -21,6 +21,8 @@ mod history;
 #[cfg(target_arch = "wasm32")]
 mod hosting;
 #[cfg(target_arch = "wasm32")]
+mod oauth;
+#[cfg(target_arch = "wasm32")]
 mod policy;
 #[cfg(target_arch = "wasm32")]
 mod presets;
@@ -3872,12 +3874,15 @@ mod cloudflare {
     async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
         let url = req.url()?;
         let method = req.method().to_string();
-        if matches!(method.as_str(), "POST" | "PATCH" | "DELETE")
+        if matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE")
             && let Some(origin) = req.headers().get("Origin")?
             && !cors_origin_allowed(&origin, &url.origin().ascii_serialization())
         {
             return Response::from_json(&serde_json::json!({"error": "Invalid origin"}))
                 .map(|response| response.with_status(403));
+        }
+        if url.path() == "/auth/providers" || url.path().starts_with("/auth/oauth/") {
+            return super::oauth::handle(&req, &env, &url).await;
         }
         if let Some(response) = account_auth_route(&mut req, &env, url.path()).await? {
             return Ok(response);
