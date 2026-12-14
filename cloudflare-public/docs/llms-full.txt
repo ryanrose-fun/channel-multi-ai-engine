@@ -885,7 +885,7 @@ curl --no-buffer --fail-with-body https://app.example.com/v1/responses \
 
 
 ## Handle an incomplete Responses result
-Check status before treating output as a finished answer or executing a returned function call. When status is incomplete and incomplete_details.reason is max_output_tokens, the provider reached the output budget. Keep partial text for display if appropriate. For structured data, wait for a complete result and validate it before use. The Python response reader (https://example.com/docs/examples/read-structured-response.py) accepts a saved Responses envelope on standard input. It checks completion before parsing JSON. Validate the parsed value against your application schema. A new request with a larger output budget has its own receipt. In a live test GPT-5.4 mini used all 32 output tokens, returned incomplete and settled one statement entry for £0.000120. A separate two-token request was rejected by the provider and its hold was released.
+Check status before treating output as a finished answer or executing a returned function call. When status is incomplete and incomplete_details.reason is max_output_tokens, the provider reached the output budget. Keep partial text for display if appropriate. For structured data, wait for a complete result and validate it before use. The Rust response reader (https://example.com/docs/examples/read-structured-response.rs) accepts a saved Responses envelope on standard input. Run cargo run --manifest-path app/Cargo.toml --example read-structured-response from the repository root or compile the download with serde_json. It checks completion before parsing JSON. Validate the parsed value against your application schema. A new request with a larger output budget has its own receipt. In a live test GPT-5.4 mini used all 32 output tokens, returned incomplete and settled one statement entry for £0.000120. A separate two-token request was rejected by the provider and its hold was released.
 
 ## Limit the response length
 Set max_completion_tokens or max_tokens to an integer from 1 to 256. For example, add "max_tokens":64 to your chat request for a short answer. Omitting the field sets a limit of 256. Both fields may appear together if their values match. Invalid limits return HTTP 400 before credit is reserved. Every eligible fallback receives the same limit. The 1–256 range describes gateway validation. Providers can reject a value within this range. For the same single-digit question on GPT-5.4 mini, a limit of 2 returned a provider rejection with billing_status released. A limit of 16 returned the digit and cost £0.000021. These two observations do not establish the minimum accepted value. If a request fails, inspect billing_status and the provider attempt status before retrying. Model token limits can include reasoning tokens, so the visible answer may be shorter or empty. Usage on your statement comes from the serving provider.
@@ -1308,7 +1308,7 @@ If the delivery date is the only information needed, the application can display
 
 
 ## Run a two-turn stock lookup
-Download the stock lookup example (https://example.com/docs/stock-lookup.mjs). With Node.js 22 or later and CHANNEL_API_KEY set in your terminal, run node stock-lookup.mjs. The example asks for A17, checks the requested function and stock code, and reads 37 from a synthetic inventory. The second request sends that result with its call ID. A successful run prints two receipts and the final quantity. Each request uses workspace credit. For a model that requests several stock codes at once, see return several function results in one turn (https://example.com/docs/api-reference#parallel-tools).
+Download the stock lookup example (https://example.com/docs/stock-lookup.rs). From the repository root, set CHANNEL_API_KEY, replace the example gateway origin in the source, then run cargo run --manifest-path app/Cargo.toml --example stock-lookup. For a standalone crate, save the download as src/main.rs and add the dependencies listed at the top. The example asks for A17, checks the requested function and stock code, and reads 37 from a synthetic inventory. The second request sends that result with its call ID. A successful run prints two receipts and the final quantity. Each request uses workspace credit. For a model that requests several stock codes at once, see return several function results in one turn (https://example.com/docs/api-reference#parallel-tools).
 
 ## Server tools and execution
 A hosted tool lets a gateway or provider perform work during generation, such as fetching a page, searching the web or consulting another model. Channel exposes no server-tool registry, execution controls or tool-usage receipt. For a question about a current document, retrieve it in your application and pass the relevant excerpt within the 4,096-byte limit. The upstream model receives that excerpt.
@@ -1345,52 +1345,109 @@ const result = {
 Append the original assistant message and result to the conversation. For an unknown code, the next reply should ask for a correction. A known code with zero units is a valid stock count. If the stock service times out, return a distinct error such as stock_service_unavailable. Keep exception traces and credentials inside your application. Each follow-up inference has its own receipt.
 
 ## Runnable stock lookup
-stock-lookup.mjs
-```javascript
-const token = process.env.CHANNEL_API_KEY;
-if (!token) throw new Error('Set CHANNEL_API_KEY before running this example.');
+stock-lookup.rs
+```rust
+//! Two billable requests. Change the example origin to your gateway.
+//! Use reqwest 0.12 with json and rustls-tls, serde_json 1 and tokio 1 with macros and rt-multi-thread.
+use reqwest::{Client, redirect::Policy};
+use serde_json::{Value, json};
+use std::{env, time::Duration};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-async function chat(body) {
-  const response = await fetch('https://app.example.com/v1/chat/completions', {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'channel/auto', ...body })
-  });
-  const reply = await response.json();
-  if (!response.ok) throw new Error(JSON.stringify(reply));
-  console.log('Receipt', reply.channel.request, 'micro-GBP', reply.channel.micro_gbp);
-  return reply.choices[0];
+#[tokio::main]
+async fn main() -> Result<()> {
+    let key = env::var("CHANNEL_API_KEY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("Set CHANNEL_API_KEY to a Channel client key")?;
+    let client = Client::builder()
+        .timeout(Duration::from_secs(120))
+        .redirect(Policy::none())
+        .build()?;
+    run(&client, "https://app.example.com/v1", &key).await
 }
 
-const question = { role: 'user', content: 'Look up stock for A17. Reply with the quantity only.' };
-const first = await chat({
-  messages: [question],
-  tools: [{ type: 'function', function: {
-    name: 'stock',
-    description: 'Look up units available for a stock code.',
-    parameters: {
-      type: 'object', properties: { sku: { type: 'string' } },
-      required: ['sku'], additionalProperties: false
+async fn chat(client: &Client, base: &str, key: &str, mut body: Value) -> Result<Value> {
+    body["model"] = json!("channel/auto");
+    let response = client
+        .post(format!("{base}/chat/completions"))
+        .bearer_auth(key)
+        .json(&body)
+        .send()
+        .await?;
+    let status = response.status();
+    let reply: Value = response.json().await?;
+    if !status.is_success() {
+        return Err(format!("HTTP {status} {reply}").into());
     }
-  }}],
-  tool_choice: 'required',
-  parallel_tool_calls: false
-});
-if (first?.finish_reason !== 'tool_calls') throw new Error('Expected a completed tool call');
-const assistant = first.message;
-const calls = assistant?.tool_calls;
-if (calls?.length !== 1 || calls[0]?.type !== 'function' || calls[0].function?.name !== 'stock' ||
-    typeof calls[0].id !== 'string' || !calls[0].id.trim()) throw new Error('Unexpected tool call');
-const args = JSON.parse(calls[0].function.arguments);
-if (args?.sku !== 'A17' || Object.keys(args).length !== 1) throw new Error('Unexpected stock code');
+    println!(
+        "Receipt {} micro-GBP {}",
+        reply["channel"]["request"], reply["channel"]["micro_gbp"]
+    );
+    Ok(reply["choices"][0].clone())
+}
 
-const stock = new Map([['A17', 37]]);
-const result = { role: 'tool', tool_call_id: calls[0].id, content: String(stock.get(args.sku)) };
-const answer = await chat({ messages: [question, assistant, result] });
-if (answer?.finish_reason !== 'stop' || typeof answer.message?.content !== 'string' ||
-    !answer.message.content.trim()) throw new Error('Expected a complete text answer');
-console.log(answer.message.content);
-
+pub async fn run(client: &Client, base: &str, key: &str) -> Result<()> {
+    let question =
+        json!({"role":"user","content":"Look up stock for A17. Reply with the quantity only."});
+    let first=chat(client,base,key,json!({
+ "messages":[question],
+ "tools":[{"type":"function","function":{
+ "name":"stock","description":"Look up units available for a stock code.",
+ "parameters":{"type":"object","properties":{"sku":{"type":"string"}},"required":["sku"],"additionalProperties":false}
+ }}],
+ "tool_choice":"required","parallel_tool_calls":false
+ })).await?;
+    if first["finish_reason"] != "tool_calls" {
+        return Err("Expected a completed tool call".into());
+    }
+    let assistant = &first["message"];
+    let [call] = assistant["tool_calls"]
+        .as_array()
+        .ok_or("Missing tool calls")?
+        .as_slice()
+    else {
+        return Err("Expected one call".into());
+    };
+    if call["type"] != "function" || call["function"]["name"] != "stock" {
+        return Err("Unexpected tool call".into());
+    }
+    let id = call["id"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())
+        .ok_or("Missing call ID")?;
+    let args: Value = serde_json::from_str(
+        call["function"]["arguments"]
+            .as_str()
+            .ok_or("Missing arguments")?,
+    )?;
+    if args != json!({"sku":"A17"}) {
+        return Err("Unexpected stock code".into());
+    }
+    let inventory = std::collections::HashMap::from([("A17", 37)]);
+    let quantity = inventory
+        .get(args["sku"].as_str().ok_or("Missing SKU")?)
+        .ok_or("Unknown item")?;
+    let result = json!({"role":"tool","tool_call_id":id,"content":quantity.to_string()});
+    let answer = chat(
+        client,
+        base,
+        key,
+        json!({"messages":[question,assistant,result]}),
+    )
+    .await?;
+    if answer["finish_reason"] != "stop" {
+        return Err("Incomplete answer".into());
+    }
+    println!(
+        "{}",
+        answer["message"]["content"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("Expected a complete text answer")?
+    );
+    Ok(())
+}
 ```
 
 https://example.com/docs/cookbook

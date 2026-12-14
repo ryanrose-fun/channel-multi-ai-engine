@@ -235,10 +235,10 @@ fn build(dir: &Path) -> Result<(String, String)> {
         }
         if page == "agents" {
             sections.push(format!(
-                "## Runnable stock lookup\nstock-lookup.mjs\n{}",
+                "## Runnable stock lookup\nstock-lookup.rs\n{}",
                 fence(
-                    &fs::read_to_string(dir.join("stock-lookup.mjs"))?,
-                    "javascript"
+                    &fs::read_to_string(dir.join("stock-lookup.rs"))?.replace("\r\n", "\n"),
+                    "rust"
                 )
             ))
         }

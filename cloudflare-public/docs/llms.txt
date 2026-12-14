@@ -12,9 +12,9 @@
 
 ## Runnable examples
 
-- [Verify a purchase order and client charge with Node.js](https://example.com/docs/examples/check-agency-document.mjs). Set CHANNEL_API_KEY and run node check-agency-document.mjs. Each run submits one billable synthetic document request and checks the result against its receipt and monthly statement.
+- [Verify a purchase order and client charge with Rust](https://example.com/docs/examples/check-agency-document.rs). Replace the example origin in the source, set CHANNEL_API_KEY and run cargo run --manifest-path app/Cargo.toml --example check-agency-document. Each run submits one billable synthetic document request and checks the result against its receipt and monthly statement.
 
-- [Read a structured response in Python](https://example.com/docs/examples/read-structured-response.py). Pipe a saved Responses API envelope into this script to extract its JSON answer. An incomplete answer produces a non-zero exit code even if the partial text parses as JSON.
+- [Read a structured response in Rust](https://example.com/docs/examples/read-structured-response.rs). Pipe a saved Responses API envelope into cargo run --manifest-path app/Cargo.toml --example read-structured-response to extract its JSON answer. An incomplete answer produces a non-zero exit code even if the partial text parses as JSON.
 
 - [TypeScript SDK](https://example.com/docs/quickstart?lang=TypeScript%20SDK#request)
 - [TypeScript (fetch)](https://example.com/docs/quickstart?lang=TypeScript%20%28fetch%29#request)
@@ -33,7 +33,7 @@
 - [Structured Responses](https://example.com/docs/api-reference#responses-json) explains the JSON Schema request format.
 - [Preview a Responses request](https://example.com/docs/api-reference#responses-preview) lists eligible routes and the maximum hold before inference.
 
-- [Two-turn stock lookup](https://example.com/docs/agents#stock-example) walks through a client function and the separate receipt for each inference turn. [Download the runnable Node.js example](https://example.com/docs/stock-lookup.mjs).
+- [Two-turn stock lookup](https://example.com/docs/agents#stock-example) walks through a client function and the separate receipt for each inference turn. [Download the runnable Rust example](https://example.com/docs/stock-lookup.rs).
 - [Tool fallback and settlement](https://example.com/docs/routing#tool-fallback) traces a declined first provider and a successful second provider to one statement entry.
 
 - [Models and routing](https://example.com/docs/routing): Pin a model or authorise ordered fallbacks. Restrict or exclude providers and inspect the actual attempts.

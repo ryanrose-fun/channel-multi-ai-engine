@@ -1,4 +1,4 @@
 # Preserve exact guide bytes for reproducible code samples and text indexes.
 cloudflare-public/docs/*.html -text whitespace=cr-at-eol
 cloudflare-public/docs/*.txt -text whitespace=cr-at-eol
-cloudflare-public/docs/stock-lookup.mjs -text whitespace=cr-at-eol
+cloudflare-public/docs/stock-lookup.rs text eol=lf
