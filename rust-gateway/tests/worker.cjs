@@ -5,7 +5,7 @@ const digest=k=>require('node:crypto').createHash('sha256').update(k).digest('he
 const key='ch_'+'a'.repeat(64);
 const orders=new Map();
 let payments=0;
-let openaiStatus=200;
+let openaiStatus=200,rejectClock=false;
 let streamSeq=0,interrupt=false;
 let pauseStream=false,releaseStream;
 const calls=[];
@@ -36,6 +36,18 @@ const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/ind
  if(u.hostname==='api.frankfurter.dev')return Response.json({base:'USD',rates:{GBP:0.8,EUR:0.9},date:'2026-01-01'});
  if(req.method==='POST'){
    const payload=await req.json();
+   if(payload.tools?.[0]?.function?.name==='channel_datetime'){
+     return Response.json({model:payload.model,id:'clock',usage:{prompt_tokens:20,completion_tokens:4},choices:[{message:{role:'assistant',content:null,tool_calls:[{type:'function',id:'time',function:{name:'channel_datetime',arguments:'{}'}}]},finish_reason:'tool_calls'}]});
+   }
+   if(payload.messages?.at(-1)?.tool_call_id==='time'){
+     if(rejectClock)return Response.json({error:{message:'busy'}},{status:429});
+     const t=JSON.parse(payload.messages.at(-1).content);
+     assert.equal(t.timezone,'Asia/Kathmandu');
+     assert.ok(t.datetime.endsWith('+05:45'));
+     assert.ok(Math.abs(Date.parse(t.datetime)-Date.now())<60000);
+     assert.equal(payload.tools,undefined);
+     return Response.json({model:payload.model,id:'time-result',usage:{prompt_tokens:20,completion_tokens:4},choices:[{message:{content:'clock received'},finish_reason:'stop'}]});
+   }
    if(payload.tools?.[0]?.name==='lookup'){
      assert.equal(payload.tool_choice.type,'tool');
      assert.equal(payload.tool_choice.disable_parallel_tool_use,true);
@@ -262,6 +274,32 @@ assert.equal(await balance(),beforeInvalid);
 assert.deepEqual(calls,[]);
 const secondTool=await call('chat/completions',{model:toolBody.model,messages:[...history,{role:'tool',tool_call_id:'x',content:'ok'}]},client.key);
 assert.equal(secondTool.choices[0].message.content,'received');
+calls.length=0;
+const clockBody={...body,tools:[{type:'openrouter:datetime',parameters:{timezone:'Asia/Kathmandu'}}]};
+const clockPlan=await preview(clockBody);
+assert.equal(clockPlan.hosted_tool.max_billable_model_calls,2);
+assert.equal((await preview({...clockBody,tool_choice:'none'})).hosted_tool.max_billable_model_calls,1);
+await preview({...clockBody,stream:true},400);
+await preview({...body,tools:[{type:'openrouter:datetime',parameters:{timezone:'Invalid/Place'}}]},400);
+assert.deepEqual(calls,[]);
+const beforeClock=await balance();
+const clockAnswer=await call('chat/completions',clockBody,client.key);
+assert.equal(clockAnswer.choices[0].message.content,'clock received');
+assert.equal(clockAnswer.tool_receipts.length,2);
+assert.notEqual(clockAnswer.tool_receipts[0].request,clockAnswer.tool_receipts[1].request);
+assert.equal(await balance(),beforeClock-clockAnswer.tool_receipts.reduce((n,r)=>n+r.micro_gbp,0));
+const clockResponses=await call('responses',{model:body.model,input:'hi',tools:clockBody.tools},client.key);
+assert.equal(clockResponses.tool_receipts.length,2);
+assert.equal(clockResponses.output[0].content[0].text,'clock received');
+calls.length=0;
+rejectClock=true;
+const beforeReject=await balance();
+const rejected=await call('chat/completions',clockBody,client.key,429);
+assert.equal(rejected.failed_stage,'datetime_followup');
+assert.equal(rejected.billing_status,'released');
+assert.equal(rejected.tool_receipts.length,1);
+assert.equal(await balance(),beforeReject-rejected.tool_receipts[0].micro_gbp);
+rejectClock=false;
 calls.length=0;
 const automatic=await preview({messages:body.messages});
 assert.equal(automatic.routes[0].provider,'google');

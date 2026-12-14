@@ -8,6 +8,8 @@ mod chat;
 pub mod compat;
 pub mod conversation;
 #[cfg(target_arch = "wasm32")]
+mod datetime;
+#[cfg(target_arch = "wasm32")]
 mod destinations;
 pub mod embeddings;
 #[cfg(target_arch = "wasm32")]
@@ -2909,13 +2911,12 @@ async fn fixture_chat(
             return Ok(Some(response));
         }
         let status = response.status_code();
-        let data = compat::reply(
-            path,
-            status,
-            response.json().await?,
-            limit,
-            Date::now().as_millis() / 1000,
-        );
+        let raw: Value = response.json().await?;
+        let receipts = raw.get("tool_receipts").cloned();
+        let mut data = compat::reply(path, status, raw, limit, Date::now().as_millis() / 1000);
+        if let Some(receipts) = receipts {
+            data["tool_receipts"] = receipts;
+        }
         let invalid_call = data["code"] == "invalid_provider_tool_call";
         let status = if invalid_call { 502 } else { status };
         let mut out = Response::from_json(&data)?.with_status(status);
@@ -2940,6 +2941,18 @@ async fn inference(
     env: &worker::Env,
     path: &str,
     body: Value,
+) -> worker::Result<Option<worker::Response>> {
+    dispatch(ctx, req, env, path, body, true).await
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn dispatch(
+    ctx: &worker::Context,
+    req: &worker::Request,
+    env: &worker::Env,
+    path: &str,
+    body: Value,
+    hosted: bool,
 ) -> worker::Result<Option<worker::Response>> {
     use worker::*;
     let auth = req.headers().get("Authorization")?;
@@ -3019,7 +3032,15 @@ async fn inference(
         return Ok(Some(response));
     }
     if direct {
-        return live::chat(
+        let zone = if hosted && !path.starts_with("/v1/embeddings") {
+            match datetime::prepare(&mut body) {
+                Ok(z) => z,
+                Err(e) => return exports::reply(400, json!({"error":e})).map(Some),
+            }
+        } else {
+            None
+        };
+        let first = live::chat(
             ctx,
             path,
             req,
@@ -3031,8 +3052,13 @@ async fn inference(
             &body,
             path.ends_with("/preview"),
         )
-        .await
-        .map(Some);
+        .await?;
+        if let Some(zone) = zone {
+            return Box::pin(datetime::finish(ctx, req, env, path, zone, body, first))
+                .await
+                .map(Some);
+        }
+        return Ok(Some(first));
     }
     if let Some(error) = free_route_unavailable(&body) {
         let mut response = Response::from_json(&error.body)?.with_status(error.status);
