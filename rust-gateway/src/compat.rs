@@ -46,17 +46,20 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
             "store",
         ]
     };
-    if b.as_object()
-        .is_none_or(|m| m.keys().any(|k| !fields.contains(&k.as_str())))
-        || b.get("store").is_some_and(|s| s != false)
+    if b.as_object().is_none_or(|m| {
+        m.keys().any(|k| {
+            !fields.contains(&k.as_str())
+                && !matches!(k.as_str(), "provider" | "models" | "plugins")
+                && (messages || k != "preset")
+        })
+    }) || b.get("store").is_some_and(|s| s != false)
         || b.get("stream").is_some_and(|s| s != false)
     {
         return Err("Unsupported field or mode for this endpoint");
     }
-    let model = b["model"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .ok_or("Supply a model ID")?;
+    if messages && b["model"].as_str().is_none_or(|s| s.trim().is_empty()) {
+        return Err("Supply a model ID");
+    }
     let mut turns = Vec::new();
     if let Some(sys) = b.get(fields[1]) {
         let content = if messages {
@@ -109,7 +112,12 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
             }
         }
     }
-    let mut out = json!({"model":model,"messages":turns});
+    let mut out = json!({"messages":turns});
+    for k in ["model", "models", "provider", "plugins", "preset"] {
+        if let Some(v) = b.get(k) {
+            out[k] = v.clone()
+        }
+    }
     if messages || b.get(fields[3]).is_some() {
         out["max_tokens"] = json!(
             b[fields[3]]

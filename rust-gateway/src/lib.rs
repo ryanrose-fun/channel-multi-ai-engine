@@ -13,6 +13,7 @@ mod files;
 #[cfg(target_arch = "wasm32")]
 mod presets;
 pub mod provider;
+pub mod routing;
 
 #[cfg(target_arch = "wasm32")]
 mod exports;
@@ -187,6 +188,11 @@ fn rust_openapi_document() -> Value {
             "/v1/presets":{"get":{"summary":"Read workspace presets","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"post":{"summary":"Save a direct model preset","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"delete":{"summary":"Delete preset by slug","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
             "/v1/presets/{slug}/revisions":{"parameters":[{"name":"slug","in":"path","required":true,"schema":{"type":"string"}}],"get":{"summary":"List saved revisions","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
             "/v1/presets/{slug}/restore":{"parameters":[{"name":"slug","in":"path","required":true,"schema":{"type":"string"}}],"post":{"summary":"Restore a preset revision","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
+            "/v1/routing/settings":{"get":{"summary":"Read routing defaults","security":secured,"responses":{"200":{"description":"Settings and connected models"}}},"post":{"summary":"Save workspace defaults and automatic router rules","security":secured,"responses":{"200":{"description":"Saved settings"}}}},
+            "/v1/routing/preview":{"post":{"summary":"Preview routing without reservation or dispatch","security":secured,"responses":{"200":{"description":"Plan and maximum hold","content":api_json}}}},
+            "/v1/messages/preview":{"post":{"summary":"Preview messages without reservation or dispatch","security":secured,"responses":{"200":{"description":"Plan and maximum hold","content":api_json}}}},
+            "/v1/responses/preview":{"post":{"summary":"Preview responses without reservation or dispatch","security":secured,"responses":{"200":{"description":"Plan and maximum hold","content":api_json}}}},
+            "/v1/embeddings/preview":{"post":{"summary":"Preview embeddings without reservation or dispatch","security":secured,"responses":{"200":{"description":"Plan and maximum hold","content":api_json}}}},
             "/v1/embeddings":{"post":{"summary":"Embed one to 64 text inputs","security":secured,"responses":{"200":{"description":"Embedding vectors and receipt","content":api_json}}}},
             "/v1/chat/completions":{"post":{"tags":["Fixture inference"],"summary":"Run direct text chat or the synthetic fixture","description":"Direct calls require CHANNEL_LIVE_PROVIDERS=enabled and a configured model from /v1/models/user. When CHANNEL_FIXTURE_MODE=enabled, accepts non-streaming channel/test-fixture chat and recognizes channel/free. The free pool is currently empty and returns no_free_route before reservation. Fixture completions make no provider call, settles a synthetic 1 micro-GBP charge, and returns a synthetic receipt. Do not use as production inference.","security":secured,"requestBody":json_request(&["model","messages"],json!({"model":{"type":"string"},"max_tokens":{"type":"integer","minimum":1,"maximum":256},"max_completion_tokens":{"type":"integer","minimum":1,"maximum":256},"messages":{"type":"array","items":{"type":"object"}},"stream":{"const":false}})),"responses":{"200":{"description":"Completion and receipt","content":api_json},"400":{"description":"Invalid fixture request"},"401":{"description":"Invalid client key"},"402":{"description":"Insufficient credit or key spend cap exceeded"},"403":{"description":"Client key required"},"502":{"description":"Provider failure. Inspect billing_status before retrying."},"503":{"description":"No free route is available, fixture is disabled, or a real provider adapter is unavailable"}}}},
             "/v1/auto-topup":{"get":{"summary":"Read automatic top-up settings","security":workspace_secured,"responses":{"200":{"description":"Settings and card suffix"}}},"post":{"summary":"Set up, confirm, enable or disable automatic top-ups","security":workspace_secured,"responses":{"200":{"description":"Settings updated or setup token"},"409":{"description":"Payment or authorisation pending"}}}},
@@ -204,7 +210,7 @@ fn rust_openapi_document() -> Value {
             "notProduction":true,
             "frozenAcceptanceClaimed":false,
             "implementedRouteFamilies":["account signup/login/logout with session cookies","configured model discovery","key scope and key management","synthetic fixture chat","direct text chat","client creation and listing","activity and statement exports","credits and support","datetime tool metadata","merchant checkout and automatic top-ups","batch records","workspace files","container artifacts","destination management","text Responses and Messages","presets and revisions","catalogue rankings","account workspace lifecycle and monthly budgets","external-user records","workspace-key PKCE","SCIM user records"],
-            "notImplemented":["streaming inference","automatic fallback","OpenRouter imported catalogue serving","streaming Responses","multimodal Messages","SCIM membership provisioning","SSO","group-to-role mapping"]
+            "notImplemented":["streaming inference","OpenRouter imported catalogue serving","streaming Responses","multimodal Messages","SCIM membership provisioning","SSO","group-to-role mapping"]
         }
     });
     document["paths"]["/v1/account/workspaces/{id}/budget"] = json!({
@@ -2854,7 +2860,14 @@ async fn fixture_chat(
     use worker::*;
     if !matches!(
         path,
-        "/v1/chat/completions" | "/v1/embeddings" | "/v1/messages" | "/v1/responses"
+        "/v1/messages/preview"
+            | "/v1/responses/preview"
+            | "/v1/routing/preview"
+            | "/v1/chat/completions"
+            | "/v1/embeddings/preview"
+            | "/v1/embeddings"
+            | "/v1/messages"
+            | "/v1/responses"
     ) {
         return Ok(None);
     }
@@ -2874,6 +2887,12 @@ async fn fixture_chat(
         }
     };
 
+    if matches!(path, "/v1/messages/preview" | "/v1/responses/preview") {
+        return match compat::request(path.trim_end_matches("/preview"), &body) {
+            Ok(chat) => inference(req, env, path, chat).await,
+            Err(e) => exports::reply(400, json!({"error":e})).map(Some),
+        };
+    }
     if matches!(path, "/v1/messages" | "/v1/responses") {
         let limit = body["max_output_tokens"].as_u64();
         let mut response = match compat::request(path, &body) {
@@ -2911,7 +2930,7 @@ async fn inference(
     let auth = req.headers().get("Authorization")?;
     let Some(token) = (match auth {
         Some(header) => header.strip_prefix("Bearer ").map(str::to_owned),
-        None if path == "/v1/messages" => req.headers().get("x-api-key")?,
+        None if path.starts_with("/v1/messages") => req.headers().get("x-api-key")?,
         _ => None,
     }) else {
         let mut response =
@@ -2956,17 +2975,16 @@ async fn inference(
     };
 
     let mut body = body;
-    if path != "/v1/embeddings" {
+    if !path.starts_with("/v1/embeddings") {
         if let Some(r) = presets::apply(&db, &owner.agency, &mut body).await? {
             return Ok(Some(r));
         }
     }
-    let direct = body["model"].as_str().is_some_and(|m| {
-        provider::ROUTES
-            .iter()
-            .any(|r| m == r.model || m == format!("{}/{}", r.provider, r.model))
-    });
-    if (path == "/v1/embeddings")
+    let direct = !matches!(
+        body["model"].as_str(),
+        Some("channel/free" | "channel/test-fixture")
+    );
+    if path.starts_with("/v1/embeddings")
         != matches!(
             body["model"].as_str(),
             Some(embeddings::MODEL | "openai/text-embedding-3-small")
@@ -2976,15 +2994,28 @@ async fn inference(
             Response::from_json(&json!({"error":"Invalid model for endpoint"}))?.with_status(400),
         ));
     }
+    if !direct && path.ends_with("/preview") {
+        return exports::reply(400, json!({"error":"Preview requires a connected model"}))
+            .map(Some);
+    }
     if !direct && let Err(error) = fixture_chat_request(&body) {
         let mut response = Response::from_json(&error.body)?.with_status(error.status);
         response.headers_mut().set("Cache-Control", "no-store")?;
         return Ok(Some(response));
     }
     if direct {
-        return live::chat(req, env, &db, &owner.agency, client, &digest, &body)
-            .await
-            .map(Some);
+        return live::chat(
+            req,
+            env,
+            &db,
+            &owner.agency,
+            client,
+            &digest,
+            &body,
+            path.ends_with("/preview"),
+        )
+        .await
+        .map(Some);
     }
     if let Some(error) = free_route_unavailable(&body) {
         let mut response = Response::from_json(&error.body)?.with_status(error.status);
@@ -3295,6 +3326,7 @@ async fn key_management(
         "/v1/clients" | "/v1/statement" | "/v1/activity" | "/v1/credits" | "/v1/support"
     ) && !destinations::matches(path)
         && !files::matches(path)
+        && path != "/v1/routing/settings"
         && path != "/v1/rankings"
         && path != "/v1/presets"
         && path != "/v1/batches"
@@ -3402,6 +3434,9 @@ async fn key_management(
         return Ok(Some(response));
     }
 
+    if path == "/v1/routing/settings" {
+        return live::manage(req, env, &db, &owner.agency).await.map(Some);
+    }
     if destinations::matches(path) {
         return destinations::handle(req, &db, &owner.agency, path)
             .await

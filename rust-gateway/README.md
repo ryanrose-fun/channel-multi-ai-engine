@@ -15,7 +15,7 @@ development only; production bindings and secrets are not configured here.
 | GET /v1/models, /v1/providers, /v1/models/count | Configured direct routes. The /user variants apply key and workspace restrictions. | Local policy tests |
 | POST /v1/chat/completions | Fixture mode or direct text requests to configured providers | Live requests unverified |
 | POST /v1/messages and /v1/responses | Non-streaming text, system instructions, stateless text replay and usage. Messages accepts x-api-key. | Local Worker HTTP |
-| /v1/presets | Management keys can create, inspect, delete, list revisions and restore direct chat presets. Chat requests accept a preset or an @preset/slug model. | Local Worker HTTP |
+| /v1/presets | Management keys can create, inspect, delete, list revisions and restore routing presets. Chat requests accept a preset or an @preset/slug model. | Local Worker HTTP |
 | GET /v1/rankings | Authenticated seven-day catalogue snapshot. No tenant usage. | Local Worker HTTP |
 | /v1/batches | Scoped submission with idempotency keys, listing, status, cancellation and result availability. No execution worker. | Local Worker HTTP |
 | /v1/files | Workspace UTF-8 text upload, listing, download and deletion | Local Worker HTTP |
@@ -78,6 +78,20 @@ or set `CHANNEL_MINIFLARE` to its absolute module directory. The harness creates
 a disposable D1 database, applies the migrations and intercepts outbound requests.
 It uses synthetic keys and provider responses. No live credentials are needed.
 
+## Routing
+
+Use an ordered models array, a qualified model ID or channel/auto. The router
+applies provider preferences, price ceilings, workspace restrictions and key
+policy before dispatch. Use POST /v1/routing/preview, /v1/messages/preview,
+ /v1/responses/preview or /v1/embeddings/preview to inspect a request without
+calling a provider or reserving funds. Workspace management keys can set
+defaults and lock automatic routing rules at /v1/routing/settings.
+
+Set X-Channel-Metadata to enabled to request decision details. Each inference
+uses one reservation for the largest eligible hold. Explicitly retryable
+rejections can move to the next candidate. Ambiguous errors stop dispatch
+and leave the reservation pending for reconciliation.
+
 ## Direct chat and embeddings preview
 
 POST `/v1/embeddings` accepts `text-embedding-3-small`, one to 64 text inputs
@@ -87,7 +101,7 @@ are rejected because this route uses a global endpoint.
 
 Live requests are off by default. Set CHANNEL_LIVE_PROVIDERS=enabled and supply a Worker secret for the chosen route. The secret names are OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, DEEPSEEK_API_KEY, MISTRAL_API_KEY, MOONSHOT_API_KEY, DASHSCOPE_API_KEY and AWS_BEARER_TOKEN_BEDROCK. Keep secrets outside source control. Verify provider availability and rates in src/provider.rs before use.
 
-Send a client bearer key, a model ID from /v1/models/user and alternating text messages. The direct path accepts up to 256 output tokens. It fetches USD exchange rates and reserves workspace credit. A request with uncertain billing leaves a pending hold for manual review. Streaming, tool calls and automatic fallback are unavailable on this path.
+Send a client bearer key, a model ID from /v1/models/user and alternating text messages. The direct path accepts up to 256 output tokens. It fetches USD exchange rates and reserves workspace credit. A request with uncertain billing leaves a pending hold for manual review. Streaming and tool calls remain unavailable on this path.
 
 ## Checks
 

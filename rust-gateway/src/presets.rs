@@ -59,11 +59,13 @@ pub async fn apply(db: &D1Database, agency: &str, b: &mut Value) -> Result<Optio
             b["max_tokens"] = json!(max)
         }
     }
-    if config.get("models").is_some() || config.get("provider").is_some() {
-        return reply(400, json!({"error":"Unsupported saved routing policy"})).map(Some);
-    }
     b.as_object_mut().unwrap().remove("preset");
-    b["model"] = config["model"].clone();
+    b.as_object_mut().unwrap().remove("model");
+    for k in ["model", "models", "provider"] {
+        if let Some(v) = config.get(k) {
+            b[k] = v.clone()
+        }
+    }
     Ok(None)
 }
 pub async fn manage(
@@ -154,20 +156,16 @@ pub async fn manage(
         || encoded.len() > 4096
         || config.as_object().is_none_or(|m| {
             m.keys()
-                .any(|k| !matches!(k.as_str(), "model" | "max_tokens"))
+                .any(|k| !matches!(k.as_str(), "model" | "models" | "provider" | "max_tokens"))
         })
-        || !crate::provider::ROUTES.iter().any(|r| {
-            r.model != crate::embeddings::MODEL
-                && (config["model"] == r.model
-                    || config["model"] == format!("{}/{}", r.provider, r.model))
-        })
+        || crate::routing::select(&config, &json!({}), crate::live::now()).is_err()
         || config
             .get("max_tokens")
             .is_some_and(|n| n.as_u64().is_none_or(|v| !(1..=256).contains(&v)))
     {
         return reply(
             400,
-            json!({"error":"Supply a valid slug, direct chat model and optional max_tokens (1-256)"}),
+            json!({"error":"Supply a valid slug, model routing configuration and optional max_tokens (1-256)"}),
         );
     }
     let save = |sql: &str| {

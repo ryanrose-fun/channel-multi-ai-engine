@@ -10,7 +10,7 @@ fn response(code: u16, body: Value) -> Result<Response> {
     r.headers_mut().set("Cache-Control", "no-store")?;
     Ok(r)
 }
-fn now() -> chrono::DateTime<chrono::Utc> {
+pub(super) fn now() -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::from_timestamp_millis(Date::now().as_millis() as i64).unwrap()
 }
 pub fn configured(env: &Env) -> Vec<Route> {
@@ -85,110 +85,252 @@ pub async fn chat(
     agency: &str,
     client: &str,
     digest: &str,
+
     body: &Value,
+    preview: bool,
 ) -> Result<Response> {
-    let model = body["model"].as_str().unwrap_or_default();
-    let Some(r) = configured(env)
-        .into_iter()
-        .find(|r| model == r.model || model == format!("{}/{}", r.provider, r.model))
-    else {
-        return response(503, json!({"error":"Provider unavailable"}));
+    let when = now();
+    let embedding = matches!(
+        body["model"].as_str(),
+        Some(crate::embeddings::MODEL | "openai/text-embedding-3-small")
+    );
+    let mut plan = if embedding {
+        crate::routing::Plan {
+            routes: ROUTES
+                .iter()
+                .copied()
+                .filter(|r| r.model == crate::embeddings::MODEL)
+                .collect(),
+            decision: json!({}),
+            payload: body.clone(),
+        }
+    } else {
+        let defaults = settings(db, agency).await?;
+        match crate::routing::select(body, &defaults, when) {
+            Ok(p) => p,
+            Err(e) => return response(400, json!({"error":e})),
+        }
     };
-    if !permitted(req, db, digest, r).await? {
+    let configured = configured(env);
+    let mut prepared = Vec::new();
+    let mut allowed = false;
+    let mut candidates = vec![];
+    let mut maximum = 0;
+    for r in plan.routes.iter().copied() {
+        if !permitted(req, db, digest, r).await? {
+            continue;
+        }
+        allowed = true;
+        if !configured.iter().any(|c| c.model == r.model) {
+            continue;
+        }
+        let Some(rate) = r.rate(when) else { continue };
+        let payload = match if embedding {
+            crate::embeddings::payload(body)
+        } else {
+            r.payload(&plan.payload)
+        } {
+            Ok(v) => v,
+            Err(e) => return response(400, json!({"error":e})),
+        };
+        let headers = Headers::new();
+
+        let key = env.secret(r.secret)?.to_string();
+        match r.provider {
+            "anthropic" => {
+                headers.set("x-api-key", &key)?;
+                headers.set("anthropic-version", "2023-06-01")?;
+            }
+            "google" => headers.set("x-goog-api-key", &key)?,
+            _ => headers.set("Authorization", &format!("Bearer {key}"))?,
+        }
+        headers.set("Content-Type", "application/json")?;
+        let mut init = RequestInit::new();
+        init.with_method(Method::Post)
+            .with_headers(headers)
+            .with_redirect(RequestRedirect::Manual)
+            .with_body(Some(payload.to_string().into()));
+        let upstream = Request::new_with_init(r.url, &init)?;
+
+        maximum = maximum.max(r.hold);
+        candidates.push(json!({"model":r.model,"provider":r.provider}));
+        prepared.push((r, rate, payload, upstream));
+        if plan.decision["fallbacks_allowed"] == false && body["provider"].get("order").is_none() {
+            break;
+        }
+    }
+    if !allowed {
         return response(
             403,
-            json!({"error":"Model unavailable under current policy"}),
+            json!({"error":"Workspace policy excludes all eligible routes"}),
         );
     }
-    let embedding = r.model == crate::embeddings::MODEL;
-    let payload = match if embedding {
-        crate::embeddings::payload(body)
-    } else {
-        r.payload(body)
-    } {
-        Ok(p) => p,
-        Err(e) => return response(400, json!({"error":e})),
-    };
+    if prepared.is_empty() {
+        return response(503, json!({"error":"Provider unavailable"}));
+    }
+    plan.decision["candidates"] = json!(candidates);
+    plan.decision["max_provider_attempts"] = json!(prepared.len());
+    plan.decision["can_try_another_provider"] = json!(prepared.len() > 1);
+    if embedding && preview {
+        let payload = &prepared[0].2;
+        return response(
+            200,
+            json!({"model":crate::embeddings::MODEL,"provider":"openai","input_count":payload["input"].as_array().unwrap().len(),"dimensions":payload["dimensions"],"encoding_format":body["encoding_format"].as_str().unwrap_or("float"),"pricing":{"prompt":"0.000000020","completion":"0","request":"0"},"maximum_hold_micro_gbp":maximum}),
+        );
+    }
+    if plan.decision["ordering"]
+        .as_array()
+        .is_some_and(|v| v.iter().any(|x| x == "price"))
+    {
+        let low = plan.decision["cost_tier"] == "low";
+        let mut prices = vec![];
+        for (r, rate, _, _) in &prepared {
+            let Some(rates) = provider::Rates::lookup(rate) else {
+                continue;
+            };
+            let mut price = json!({"model":r.model,"provider":r.provider,"input_usd_nano_per_token":rates.prompt,"output_usd_nano_per_token":rates.completion});
+            if low {
+                price["estimated_cost_usd_nano"] = json!(
+                    rates.prompt
+                        * plan.decision["estimated_input_tokens"]
+                            .as_u64()
+                            .unwrap_or(1)
+                        + rates.completion
+                            * plan.decision["output_token_budget"].as_u64().unwrap_or(256)
+                )
+            }
+            prices.push(price)
+        }
+        plan.decision["price_basis"] = json!(if low {
+            "estimated_input_plus_requested_output_budget"
+        } else {
+            "one_uncached_input_token_plus_one_output_token"
+        });
+        plan.decision["price_comparison"] = json!(prices);
+    }
+    plan.decision["required_parameters"] = json!(
+        ["max_tokens", "max_completion_tokens"]
+            .into_iter()
+            .filter(|k| body.get(k).is_some())
+            .collect::<Vec<_>>()
+    );
+    if preview {
+        let n = body["messages"].as_array().map_or(0, Vec::len);
+        let max = body["max_completion_tokens"]
+            .as_u64()
+            .or_else(|| body["max_tokens"].as_u64())
+            .unwrap_or(256);
+        return response(
+            200,
+            json!({"routing_decision":plan.decision,"routes":candidates,"max_completion_tokens":max,"maximum_hold_micro_gbp":maximum,"retained_message_indices":(0..n).collect::<Vec<_>>(),"messages_removed":0}),
+        );
+    }
     let Ok((gbp, eur, date)) = fx().await else {
         return response(503, json!({"error":"FX unavailable"}));
     };
-    let Some(rate) = r.rate(now()) else {
-        return response(503, json!({"error":"Rate unavailable"}));
-    };
-    let headers = Headers::new();
-
-    let key = env.secret(r.secret)?.to_string();
-    match r.provider {
-        "anthropic" => {
-            headers.set("x-api-key", &key)?;
-            headers.set("anthropic-version", "2023-06-01")?;
-        }
-        "google" => headers.set("x-goog-api-key", &key)?,
-        _ => headers.set("Authorization", &format!("Bearer {key}"))?,
-    }
-    headers.set("Content-Type", "application/json")?;
-    let mut init = RequestInit::new();
-    init.with_method(Method::Post)
-        .with_headers(headers)
-        .with_redirect(RequestRedirect::Manual)
-        .with_body(Some(payload.to_string().into()));
-    let upstream = Request::new_with_init(r.url, &init)?;
     let mut bytes = [0; 16];
     getrandom::getrandom(&mut bytes)
         .map_err(|_| Error::RustError("Unavailable request ID".into()))?;
     let id = hex(&bytes);
-    if let Err(e) = reserve_request(db, &id, agency, client, r.hold, Some(digest)).await {
+    if let Err(e) = reserve_request(db, &id, agency, client, maximum, Some(digest)).await {
         if let Some(err) = reservation_error(&e.to_string()) {
             return response(err.status, err.body);
         }
         return Err(e);
     }
-    let mut status = 0;
-    let mut retry = None;
-    let result = if let Ok(mut res) = fetch(upstream).await {
-        status = res.status_code();
-        if status == 429 {
-            retry = res
-                .headers()
-                .get("Retry-After")
-                .ok()
-                .flatten()
-                .and_then(|s| provider::retry_after(&s, Date::now().as_millis() as i64));
-        }
-        if (200..300).contains(&status) {
-            let request_id = res.headers().get("x-request-id").ok().flatten();
-            res.json::<Value>().await.ok().and_then(|data| {
-                if embedding {
-                    crate::embeddings::decode(
-                        &payload,
-                        body["encoding_format"] == "base64",
-                        request_id.as_deref()?,
-                        data,
-                    )
-                } else {
-                    r.decode(rate, data).ok()
-                }
-            })
+
+    let mut attempts = vec![];
+    let mut iter = prepared.into_iter().peekable();
+    let (r, status, retry, result, actual, release) = loop {
+        let (r, rate, payload, upstream) = iter.next().unwrap();
+        let mut reason = None;
+        let start = Date::now().as_millis();
+        let mut status = 0;
+        let mut retry = None;
+        let result = if let Ok(mut res) = fetch(upstream).await {
+            status = res.status_code();
+            if status == 429 || status == 503 {
+                retry = res
+                    .headers()
+                    .get("Retry-After")
+                    .ok()
+                    .flatten()
+                    .and_then(|s| provider::retry_after(&s, Date::now().as_millis() as i64));
+            }
+            if matches!(status, 400 | 503) {
+                let detail = res.json::<Value>().await.unwrap_or_default();
+                let msg = detail["error"]["message"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                reason = match (r.provider, status) {
+                    ("google", 503)
+                        if detail["error"]["code"] == 503
+                            && detail["error"]["status"] == "UNAVAILABLE"
+                            && msg.contains("currently experiencing high demand")
+                            && detail.get("candidates").is_none()
+                            && detail.get("usageMetadata").is_none() =>
+                    {
+                        Some("model_high_demand")
+                    }
+                    ("anthropic", 400) if msg.contains("credit balance is too low") => {
+                        Some("provider_credit_exhausted")
+                    }
+                    ("openai", 400) if detail["error"]["code"] == "context_length_exceeded" => {
+                        Some("context_length_exceeded")
+                    }
+                    _ => None,
+                };
+                None
+            } else if (200..300).contains(&status) {
+                let request_id = res.headers().get("x-request-id").ok().flatten();
+                res.json::<Value>().await.ok().and_then(|data| {
+                    if embedding {
+                        crate::embeddings::decode(
+                            &payload,
+                            body["encoding_format"] == "base64",
+                            request_id.as_deref()?,
+                            data,
+                        )
+                    } else {
+                        r.decode(rate, data).ok()
+                    }
+                })
+            } else {
+                None
+            }
         } else {
             None
+        };
+
+        let retryable = matches!(status, 401 | 402 | 404 | 429) || reason.is_some();
+        let release = retryable || matches!(status, 400 | 403);
+        let actual = result
+            .as_ref()
+            .map(|v| (v.nano as f64 * gbp / 1000.).round() as i64);
+        let result = result.filter(|_| actual.is_some_and(|n| n <= r.hold));
+        let outcome = if result.is_some() {
+            "served"
+        } else if retryable {
+            "unavailable"
+        } else if release {
+            "rejected"
+        } else {
+            "uncertain"
+        };
+        let mut entry = json!({"provider":r.provider,"model":r.model,"status":status,"outcome":outcome,"duration_ms":Date::now().as_millis().saturating_sub(start)});
+        if let Some(code) = reason {
+            entry["reason"] = json!(code)
         }
-    } else {
-        None
+        if let Some(delay) = retry {
+            entry["retry_after_seconds"] = json!(delay)
+        }
+        attempts.push(entry);
+        if !retryable || iter.peek().is_none() {
+            break (r, status, retry, result, actual, release);
+        }
     };
-    let release = matches!(status, 400 | 401 | 402 | 403 | 404 | 429);
-    let actual = result
-        .as_ref()
-        .map(|v| (v.nano as f64 * gbp / 1000.).round() as i64);
-    let result = result.filter(|_| actual.is_some_and(|n| n <= r.hold));
-    let outcome = if result.is_some() {
-        "served"
-    } else if release {
-        "rejected"
-    } else {
-        "uncertain"
-    };
-    let attempts =
-        json!([{"model":r.model,"provider":r.provider,"status":status,"outcome":outcome}]);
+    let attempts = json!(attempts);
     let audit = db
         .prepare("INSERT INTO routing_decisions(request,attempts) VALUES(?,?)")
         .bind_refs([&D1Type::Text(&id), &D1Type::Text(&attempts.to_string())])?;
@@ -234,7 +376,78 @@ pub async fn chat(
     }
     v.data["usage"]["cost"] = json!(v.nano as f64 / 1e9);
     v.data["channel"] = json!({"request":id,"provider":r.provider,"attempts":attempts,"micro_gbp":amount,"usd_nano":v.nano,"micro_eur":euro});
+    if ["X-Channel-Metadata", "X-OpenRouter-Metadata"]
+        .iter()
+        .any(|name| req.headers().get(name).ok().flatten().as_deref() == Some("enabled"))
+    {
+        v.data["channel"]["routing_decision"] = plan.decision;
+    }
     let mut out = response(200, v.data)?;
     out.headers_mut().set("X-Channel-Request-Id", &id)?;
     Ok(out)
+}
+
+async fn settings(db: &D1Database, agency: &str) -> Result<Value> {
+    let raw = db
+        .prepare("SELECT config FROM workspace_routing WHERE agency=?")
+        .bind_refs([&D1Type::Text(agency)])?
+        .first::<String>(Some("config"))
+        .await?;
+    serde_json::from_str(raw.as_deref().unwrap_or("{}"))
+        .map_err(|_| Error::RustError("Invalid workspace routing settings".into()))
+}
+
+pub async fn manage(
+    req: &mut Request,
+    env: &Env,
+    db: &D1Database,
+    agency: &str,
+) -> Result<Response> {
+    let models: Vec<_> = configured(env)
+        .into_iter()
+        .filter(|r| r.model != crate::embeddings::MODEL)
+        .map(|r| r.model)
+        .collect();
+    if req.method() == Method::Get {
+        return response(
+            200,
+            json!({"models":models,"settings":settings(db,agency).await?}),
+        );
+    }
+    if req.method() != Method::Post {
+        return response(405, json!({"error":"Use GET or POST"}));
+    }
+    let data = req.json::<Value>().await.unwrap_or_default();
+    if !data["model"]
+        .as_str()
+        .is_some_and(|m| m == "" || m == "channel/auto" || models.contains(&m))
+        || !matches!(data["sort"].as_str(), Some("" | "price"))
+        || !data["locked"].is_boolean()
+        || !matches!(data["cost_tier"].as_str(), Some("" | "low"))
+        || !data["allowed_models"].is_array()
+        || !data["excluded_models"].is_array()
+    {
+        return response(400, json!({"error":"Check the routing settings."}));
+    }
+    let mut rule = json!({"id":"auto-router"});
+    for k in ["allowed_models", "excluded_models"] {
+        if !data[k].as_array().unwrap().is_empty() {
+            rule[k] = data[k].clone()
+        }
+    }
+    if data["cost_tier"] == "low" {
+        rule["cost_tier"] = json!("low")
+    }
+    let config =
+        json!({"model":data["model"],"sort":data["sort"],"locked":data["locked"],"rule":rule});
+    if !crate::routing::select(&json!({"model":"channel/auto"}), &config, now())
+        .is_ok_and(|p| p.routes.iter().any(|r| models.contains(&r.model)))
+    {
+        return response(
+            400,
+            json!({"error":"No connected models match these lists."}),
+        );
+    }
+    db.prepare("INSERT INTO workspace_routing(agency,config) VALUES(?,?) ON CONFLICT(agency) DO UPDATE SET config=excluded.config").bind_refs([&D1Type::Text(agency),&D1Type::Text(&config.to_string())])?.run().await?;
+    response(200, json!({"settings":config}))
 }
