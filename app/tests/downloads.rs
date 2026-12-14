@@ -1,5 +1,8 @@
 //! Compile and exercise the same sources that visitors download.
 #[allow(dead_code)]
+#[path = "../../cloudflare-public/docs/examples/channel-chat.rs"]
+mod chat;
+#[allow(dead_code)]
 #[path = "../../cloudflare-public/docs/examples/check-agency-document.rs"]
 mod document;
 #[allow(dead_code)]
@@ -55,6 +58,19 @@ fn client() -> Client {
         .build()
         .unwrap()
 }
+#[tokio::test]
+async fn chat_sends_one_capped_request() {
+    let (url,calls)=fixture(vec![json!({"choices":[{"message":{"content":"OK"}}],"channel":{"request":"demo","micro_gbp":3}})]).await;
+    chat::run(&client(), &url, "synthetic").await.unwrap();
+    let history = calls.lock().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].0, "POST /v1/chat/completions");
+    assert_eq!(
+        history[0].1,
+        json!({"model":"gpt-5.4-mini","messages":[{"role":"user","content":"Reply with OK."}],"max_tokens":16})
+    );
+}
+
 #[test]
 fn structured_answer_requires_completed_text() {
     let mut envelope = json!({"status":"completed","output":[{"type":"message","status":"completed","content":[{"type":"output_text","text":"{\"x\":"},{"type":"output_text","text":"1}"}]}]});

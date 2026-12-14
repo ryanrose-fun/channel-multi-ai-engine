@@ -90,12 +90,18 @@ cargo run --locked --manifest-path channel-tools/Cargo.toml --bin docs
 cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site
 ```
 
-The first build command regenerates both text indexes. Append `-- --check`
-to verify them without writing. The site command builds the homepage,
+The first build command regenerates both text indexes and publishes the
+five non-Rust language samples shown in the client SDK guide as downloads.
+Append `-- --check` after generating the files to verify them without writing.
+The site command also generates those downloads and builds the homepage,
 catalogue, pricing and documentation controls from `channel-web` and generates WebAssembly
 and its JavaScript loader in `cloudflare-public/wasm/`. Include this directory
 when publishing. Serve the site over HTTP with the `application/wasm` MIME
 type. Set `WASM_BINDGEN` to the CLI executable if it is outside PATH.
+
+Run `cargo test --locked --manifest-path app/Cargo.toml --test downloads`
+to verify the four Rust downloads with local fixtures. The chat, stock and
+document examples submit billable requests when pointed at a live gateway.
 
 Build the account dashboard separately with
 `cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site -- --dashboard`.

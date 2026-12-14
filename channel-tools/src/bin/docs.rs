@@ -286,6 +286,7 @@ fn main() -> Result<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cloudflare-public/docs");
     let (full, index) = build(&dir)?;
     let check = std::env::args().any(|s| s == "--check");
+    channel_tools::downloads(&dir, check)?;
     for (name, data) in [("llms-full.txt", full), ("llms.txt", index)] {
         let path = dir.join(name);
         if !path.exists() || fs::read_to_string(&path)? != data {

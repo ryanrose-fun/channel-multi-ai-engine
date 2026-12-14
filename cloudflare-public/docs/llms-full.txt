@@ -1209,13 +1209,147 @@ Build a C++17 executable with CMake, cpr and nlohmann-json. Use the same archite
 
 
 ## Runnable source examples
-These small examples use the Channel HTTP contract directly. Each reads CHANNEL_API_KEY, checks HTTP failure, avoids printing the secret, and prints the model answer and receipt. They are examples, not maintained native SDK packages. Do not automatically retry a timed-out paid POST; inspect its request ID or statement first.
-TypeScript fetch source (https://example.com/docs/examples/channel-chat.ts) — run with Node.js 22+ and npx tsx channel-chat.ts.
-Python source (https://example.com/docs/examples/channel-chat.py) — run with Python 3.10+ and python channel-chat.py; it uses only the standard library.
-Go source (https://example.com/docs/examples/channel-chat.go) — run with Go 1.21+ and go run channel-chat.go; it uses only the standard library.
-Rust source (https://example.com/docs/examples/channel-chat.rs) — add reqwest with blocking, JSON and rustls features plus serde_json; build as a binary crate.
-C++17 source (https://example.com/docs/examples/channel-chat.cpp) — requires libcurl and nlohmann/json; link libcurl with your platform toolchain.
-POSIX shell source (https://example.com/docs/examples/channel-chat.sh) — requires cURL and jq; run with sh channel-chat.sh.
+These small examples use the Channel HTTP contract directly. Each reads CHANNEL_API_KEY, checks HTTP failure, avoids printing the secret, and prints the model answer and receipt. Replace the example origin with your gateway before running a sample. Each successful request uses workspace credit. If a paid POST times out, inspect its request ID or statement before retrying.
+TypeScript fetch source (https://example.com/docs/examples/channel-chat.ts) — run with Node.js 22+ and npx tsx channel-chat.ts.View TypeScript source
+
+```
+const key = process.env.CHANNEL_API_KEY;
+if (!key) throw new Error("Set CHANNEL_API_KEY to a Channel client key");
+
+const response = await fetch("https://app.example.com/v1/chat/completions", {
+  method: "POST",
+  headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+  body: JSON.stringify({
+    model: "gpt-5.4-mini",
+    messages: [{ role: "user", content: "Reply with OK." }],
+    max_tokens: 16,
+  }),
+  signal: AbortSignal.timeout(90_000),
+});
+const result = await response.json();
+if (!response.ok) throw new Error(JSON.stringify(result));
+console.log(result.choices[0].message.content);
+console.log(JSON.stringify(result.channel, null, 2));
+```
+
+Python source (https://example.com/docs/examples/channel-chat.py) — run with Python 3.10+ and python channel-chat.py; it uses only the standard library.View Python source
+
+```
+import json
+import os
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+key = os.environ.get("CHANNEL_API_KEY")
+if not key:
+    raise SystemExit("Set CHANNEL_API_KEY to a Channel client key")
+
+payload = {
+    "model": "gpt-5.4-mini",
+    "messages": [{"role": "user", "content": "Reply with OK."}],
+    "max_tokens": 16,
+}
+request = Request(
+    "https://app.example.com/v1/chat/completions",
+    data=json.dumps(payload).encode(),
+    headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "channel-python-example/1.0"},
+)
+try:
+    with urlopen(request, timeout=90) as response:
+        result = json.load(response)
+except HTTPError as error:
+    print(error.read().decode(), file=sys.stderr)
+    raise SystemExit(error.code)
+except (TimeoutError, URLError) as error:
+    raise SystemExit(f"Request outcome may be uncertain; check the statement before retrying: {error}")
+
+print(result["choices"][0]["message"]["content"])
+print(json.dumps(result.get("channel", {}), indent=2))
+```
+
+Go source (https://example.com/docs/examples/channel-chat.go) — run with Go 1.21+ and go run channel-chat.go; it uses only the standard library.View Go source
+
+```
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"time"
+)
+
+func main() {
+	key := os.Getenv("CHANNEL_API_KEY")
+	if key == "" { panic("Set CHANNEL_API_KEY to a Channel client key") }
+	payload := map[string]any{"model":"gpt-5.4-mini", "messages":[]any{map[string]string{"role":"user", "content":"Reply with OK."}}, "max_tokens":16}
+	body, err := json.Marshal(payload); if err != nil { panic(err) }
+	req, err := http.NewRequest("POST", "https://app.example.com/v1/chat/completions", bytes.NewReader(body)); if err != nil { panic(err) }
+	req.Header.Set("Authorization", "Bearer "+key); req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout:90*time.Second}
+	resp, err := client.Do(req); if err != nil { panic("Check the statement before retrying an uncertain request: "+err.Error()) }; defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body); if err != nil { panic(err) }
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 { fmt.Fprintln(os.Stderr, string(data)); os.Exit(1) }
+	var result map[string]any; if err := json.Unmarshal(data, &result); err != nil { panic(err) }
+	choices := result["choices"].([]any); message := choices[0].(map[string]any)["message"].(map[string]any)
+	fmt.Println(message["content"])
+	pretty, _ := json.MarshalIndent(result["channel"], "", "  "); fmt.Println(string(pretty))
+}
+```
+
+Rust source (https://example.com/docs/examples/channel-chat.rs) — run cargo run --manifest-path app/Cargo.toml --example channel-chat from the repository root. For a standalone crate, use the dependencies listed in the source.
+C++17 source (https://example.com/docs/examples/channel-chat.cpp) — requires libcurl and nlohmann/json; link libcurl with your platform toolchain.View C++ source
+
+```
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <curl/curl.h>
+#include <nlohmann/json.hpp>
+
+static size_t append_body(char* data, size_t size, size_t count, void* target) {
+  static_cast<std::string*>(target)->append(data, size * count);
+  return size * count;
+}
+
+int main() {
+  const char* key = std::getenv("CHANNEL_API_KEY");
+  if (!key || !*key) { std::cerr << "Set CHANNEL_API_KEY to a Channel client key\n"; return 1; }
+  const auto payload = nlohmann::json{{"model","gpt-5.4-mini"},{"messages",nlohmann::json::array({{{"role","user"},{"content","Reply with OK."}}})},{"max_tokens",16}}.dump();
+  std::string body; CURL* curl = curl_easy_init(); if (!curl) return 1;
+  struct curl_slist* headers = nullptr;
+  headers = curl_slist_append(headers, (std::string("Authorization: Bearer ") + key).c_str());
+  headers = curl_slist_append(headers, "Content-Type: application/json");
+  curl_easy_setopt(curl, CURLOPT_URL, "https://app.example.com/v1/chat/completions");
+  curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str()); curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+  curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, append_body); curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body); curl_easy_setopt(curl, CURLOPT_TIMEOUT, 90L);
+  const CURLcode result = curl_easy_perform(curl); long status = 0; curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+  curl_slist_free_all(headers); curl_easy_cleanup(curl);
+  if (result != CURLE_OK) { std::cerr << "Check the statement before retrying an uncertain request: " << curl_easy_strerror(result) << '\n'; return 1; }
+  const auto response = nlohmann::json::parse(body);
+  if (status < 200 || status >= 300) { std::cerr << response.dump(2) << '\n'; return 1; }
+  std::cout << response["choices"][0]["message"]["content"] << '\n' << response["channel"].dump(2) << '\n';
+  return 0;
+}
+```
+
+POSIX shell source (https://example.com/docs/examples/channel-chat.sh) — requires cURL and jq; run with sh channel-chat.sh.View POSIX shell source
+
+```
+#!/usr/bin/env sh
+set -eu
+: "${CHANNEL_API_KEY:?Set CHANNEL_API_KEY to a Channel client key}"
+curl --fail-with-body --silent --show-error --max-time 90 \
+  https://app.example.com/v1/chat/completions \
+  -H "Authorization: Bearer $CHANNEL_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"gpt-5.4-mini","messages":[{"role":"user","content":"Reply with OK."}],"max_tokens":16}' | jq .
+```
+
 In PowerShell, set the key for the current terminal with $env:CHANNEL_API_KEY = 'your-client-key'. In POSIX shell, use export CHANNEL_API_KEY='your-client-key'. Keep it out of source files and shell history where possible.
 
 

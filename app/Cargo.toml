@@ -16,6 +16,10 @@ tokio = {version="1",features=["macros","net","rt-multi-thread","sync"]}
 uuid = {version="1",features=["v4"]}
 
 [[example]]
+name = "channel-chat"
+path = "../cloudflare-public/docs/examples/channel-chat.rs"
+
+[[example]]
 name = "stock-lookup"
 path = "../cloudflare-public/docs/stock-lookup.rs"
 

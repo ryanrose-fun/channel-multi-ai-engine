@@ -59,3 +59,10 @@ cloudflare-public/carousel/
 /channel-site/build/
 /dashboard/wasm/
 /rust-gateway/build-bench/
+
+# Generated from the visible examples in client-sdks.html
+/cloudflare-public/docs/examples/channel-chat.cpp
+/cloudflare-public/docs/examples/channel-chat.go
+/cloudflare-public/docs/examples/channel-chat.py
+/cloudflare-public/docs/examples/channel-chat.sh
+/cloudflare-public/docs/examples/channel-chat.ts

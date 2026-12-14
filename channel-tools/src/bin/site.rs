@@ -2,6 +2,9 @@ use std::{env, fs, path::Path, process::Command};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let dashboard = env::args().nth(1).as_deref() == Some("--dashboard");
+    if !dashboard {
+        channel_tools::downloads(&root.join("cloudflare-public/docs"), false)?;
+    }
     let client = root.join(if dashboard {
         "channel-dashboard"
     } else {
