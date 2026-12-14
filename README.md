@@ -10,6 +10,8 @@ inference endpoints, tools, usage records and workspace controls.
   bindings.
 - A growing set of API and workflow scenario scripts in the repository root.
 - Static API and developer documentation in `cloudflare-public/docs/`.
+- A Rust public catalogue Worker in `channel-site/`. The site build uses
+  `worker-build` and the browser WebAssembly toolchain described below.
 - An experimental Rust Worker in `rust-gateway/`. It is a partial preview,
   not a feature-complete replacement for the JavaScript gateway.
 

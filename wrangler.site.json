@@ -1,6 +1,7 @@
 {
   "name": "open-model-catalogue",
-  "main": "models-worker.mjs",
+  "main": "channel-site/build/index.js",
+  "build": {"command":"cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site && cd channel-site && worker-build --release"},
   "compatibility_date": "2025-09-01",
   "triggers": {"crons":["15 3 * * *"]},
   "assets": {"directory":"./cloudflare-public","binding":"ASSETS"},
