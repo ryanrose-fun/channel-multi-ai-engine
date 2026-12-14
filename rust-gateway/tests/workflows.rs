@@ -1027,6 +1027,8 @@ mod previews;
 
 #[path = "workflows/providers.rs"]
 mod providers;
+#[path = "workflows/workspace.rs"]
+mod workspace;
 
 #[cfg(feature = "ledger-bench")]
 #[test]

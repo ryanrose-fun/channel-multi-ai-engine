@@ -161,6 +161,18 @@ if(process.argv.includes('--bridge')){
  let reader,deadline;
  for await(const line of lines){
   const message=JSON.parse(line);
+  if(message.oauth){
+   verified=message.oauth.verified;
+   oauthEmail=message.oauth.email;
+   console.log(JSON.stringify(calls.splice(0)));
+   continue;
+  }
+  if(message.object){
+   const bucket=await mf.getR2Bucket('MODEL_FILES');
+   const item=await bucket.get(message.object);
+   console.log(JSON.stringify(item?{size:item.size,digest:digest(Buffer.from(await item.arrayBuffer()))}:null));
+   continue;
+  }
   const batch=message.batch;
   if(batch){
    console.log(JSON.stringify(await Promise.all(batch.map(async ({path,method,headers,body})=>{
@@ -214,10 +226,12 @@ if(process.argv.includes('--bridge')){
    try{console.log(JSON.stringify((await (args.length?stmt.bind(...args):stmt).all()).results))}
    catch(e){if(!message.captureError)throw e;console.log(JSON.stringify(String(e)))}
   }else{
-   const r=await mf.dispatchFetch('https://local.test'+path,{method,headers,redirect:'manual',body:JSON.stringify(body)});
+   const r=await mf.dispatchFetch('https://local.test'+path,{method,headers,redirect:'manual',body:message.raw!==undefined?Buffer.from(message.raw):JSON.stringify(body)});
    if(path.startsWith('/auth/oauth/')&&path.endsWith('/start')&&r.status===303)
      challenge=new URL(r.headers.get('location')).searchParams.get('code_challenge');
-   console.log(JSON.stringify({status:r.status,headers:Object.fromEntries(r.headers),text:await r.text()}));
+   const resultHeaders=Object.fromEntries(r.headers);
+   if(r.headers.has('set-cookie'))resultHeaders['set-cookie']=r.headers.get('set-cookie');
+   console.log(JSON.stringify({status:r.status,headers:resultHeaders,text:await r.text()}));
   }
  }
  return;
@@ -228,217 +242,10 @@ async function call(path,body,token=key,status=200,headers={},method=body?'POST'
  const res=await mf.dispatchFetch('https://local.test/v1/'+path,{method,body:JSON.stringify(body),headers:{authorization:'Bearer '+token,'Content-Type':'application/json',...headers}});
  const text=await res.text();console.log(path,res.status);assert.equal(res.status,status,text.slice(0,260));return path.includes('csv')||status===204?text:JSON.parse(text)
 }
-{
- const auth=(path,cookie='')=>mf.dispatchFetch('https://local.test/auth/'+path,{redirect:'manual',headers:{cookie}});
- assert.deepEqual(await (await auth('providers')).json(),{google:true,github:true});
- assert.equal((await auth('oauth/invalid/start')).status,404);
- const begin=async(provider,cookie='')=>{
-   const r=await auth('oauth/'+provider+'/start',cookie);
-   assert.equal(r.status,303);
-   const dest=new URL(r.headers.get('location'));
-   assert.equal(dest.hostname,provider==='google'?'accounts.google.com':'github.com');
-   assert.equal(dest.searchParams.get('code_challenge_method'),'S256');
-   challenge=dest.searchParams.get('code_challenge');
-   const ticket=r.headers.get('set-cookie');
-   assert.match(ticket,/Secure; HttpOnly; SameSite=Lax; Max-Age=600/);
-   const state=dest.searchParams.get('state');
-   return (code='&code=a%2Bb',stateValue=state,account=cookie)=>auth('oauth/'+provider+'/callback?state='+stateValue+code,ticket.split(';')[0]+(account?'; '+account:''));
- };
- const check=(r,reason='')=>{
-   assert.equal(r.status,303);
-   assert.equal(r.headers.get('location'),'https://local.test/workspace'+(reason?'?auth_error='+reason:''));
-   assert.equal(r.headers.get('referrer-policy'),'no-referrer');
-   assert.match(r.headers.get('set-cookie'),/Max-Age=0/);
-   if(!reason)return r.headers.get('set-cookie').match(/__Host-channel=[a-f0-9]{64}/)[0];
- };
- const google=await begin('google');
- check(await google('&code=a%2Bb','bad'),'expired');
- check(await google(''),'cancelled');
- assert.equal(calls.length,0);
- verified=false;
- check(await google(),'email');
- verified=true;
- const session=check(await (await begin('google'))());
- const account=await db.prepare("SELECT agency FROM members WHERE email='oauth@example.invalid'").first();
- assert.ok(account.agency);
- assert.equal((await db.prepare("SELECT agency FROM sessions WHERE digest=?").bind(digest(session.split('=')[1])).first()).agency,account.agency);
- check(await (await begin('github'))(),'link');
- const linking=await begin('github',session);
- check(await linking(undefined,undefined,''),'expired');
- check(await linking());
- assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM oauth_identities WHERE agency=?').bind(account.agency).first()).n,2);
- oauthEmail='updated@example.invalid';
- check(await (await begin('github'))());
- assert.equal(await db.prepare('SELECT agency FROM members WHERE email=?').bind(oauthEmail).first(),null);
- calls.length=0;
-}
 const client=await call('clients',{name:'demo'},key,201);
-assert.deepEqual((await call('clients')).clients,['demo']);
-await call('clients',{name:'demo'},key,409);
-{
- const cookie='c'.repeat(64);
- await db.prepare("INSERT INTO sessions VALUES(?,'work',unixepoch()+120)").bind(digest(cookie)).run();
- const session=async()=>mf.dispatchFetch('https://local.test/v1/hosting',{headers:{cookie:'__Host-channel='+cookie}});
- await call('hosting',undefined,client.key,403);
- await call('hosting',{filename:'../x.gguf',bytes:4},key,400);
- await call('hosting',{filename:'x.gguf',bytes:16*1024**3+1},key,400);
- const upload=await call('hosting',{filename:'tiny.GGUF',bytes:8},key,201);
- let path='hosting/'+upload.id;
- assert.equal(upload.partSize,8*1024**2);
- const list=await session();
- assert.equal(list.status,200);
- assert.equal((await list.json()).models[0].state,'uploading');
- const part=async(n,data,code)=> {
-   const r=await mf.dispatchFetch('https://local.test/v1/'+path+'/parts/'+n,{method:'PUT',headers:{authorization:'Bearer '+key},body:Buffer.from(data)});
-   const text=await r.text();
-   assert.equal(r.status,code,text.slice(0,200));
-   return JSON.parse(text);
- };
- await part(1,'GGUF',400);
- await part(2,'GGUFtest',400);
- await part(1,'BAD!test',400);
- const uploaded=await part(1,'GGUFtest',200);
- assert.equal(uploaded.partNumber,1);
- await call(path+'/complete',{parts:[]},key,400);
- await call(path+'/complete',{parts:[{...uploaded,partNumber:2}]},key,400);
- assert.equal((await call(path+'/complete',{parts:[uploaded]})).state,'stored');
- assert.equal((await call(path+'/complete',{})).state,'stored');
- const bucket=await mf.getR2Bucket('MODEL_FILES');
- assert.equal(await (await bucket.get('work/'+upload.id)).text(),'GGUFtest');
- await call(path,undefined,key,200,{},'DELETE');
- assert.equal(await bucket.head('work/'+upload.id),null);
- const multiPart=await call('hosting',{filename:'split.gguf',bytes:upload.partSize+4},key,201);
- path='hosting/'+multiPart.id;
- const firstPart=Buffer.alloc(upload.partSize,65);
- firstPart.write('GGUF');
- const lastPart=await part(2,'tail',200);
- const startPart=await part(1,firstPart,200);
- await call(path+'/complete',{parts:[lastPart,startPart]},key,400);
- await call(path+'/complete',{parts:[startPart,lastPart]});
- const stored=await bucket.get('work/'+multiPart.id);
- assert.equal(stored.size,upload.partSize+4);
- assert.deepEqual(Buffer.from(await stored.arrayBuffer()),Buffer.concat([firstPart,Buffer.from('tail')]));
- await call(path,undefined,key,200,{},'DELETE');
- const large={filename:'max.gguf',bytes:16*1024**3};
- const ids=[];
- for(let i=0;i<2;i++)ids.push((await call('hosting',large,key,201)).id);
- await call('hosting',{filename:'overflow.gguf',bytes:4},key,409);
- for(const id of ids)await call('hosting/'+id,undefined,key,200,{},'DELETE');
- assert.deepEqual((await call('hosting')).models,[]);
- await db.prepare('DELETE FROM sessions WHERE digest=?').bind(digest(cookie)).run();
- assert.equal((await session()).status,401);
-}
-const ticket=await call('support',{message:'help'},key,201);
-assert.equal((await call('support?id='+ticket.id)).ticket.message,'help');
-await call('support',undefined,client.key,403);
-await call('credits',undefined,client.key,403);
-assert.equal((await call('models/user',undefined,client.key)).data[0].id,'gpt-5.4-mini');
-assert.equal((await call('models/count')).data.count,3);
-assert.equal((await call('models/count?output_modalities=all&limit=1')).data.count,4);
-assert.equal((await call('models?sort=pricing-low-to-high&limit=1')).data[0].owned_by,'google');
-assert.equal((await call('models?provider=google&supported_parameters=tools')).data.length,0);
-assert.equal((await call('routers/user',undefined,client.key)).data[0].models.length,3);
-assert.equal((await call('providers')).data.length,3);
-assert.equal((await call('models/openai%2Fgpt-5.4-mini/endpoints')).data.endpoints[0].tool_limits.max_definition_bytes,4096);
-assert.equal((await call('model/openai/gpt-5.4-mini')).data.id,'openai/gpt-5.4-mini');
-assert.equal((await call('embeddings/models')).data[0].limits.max_dimensions,1536);
-assert.deepEqual((await call('endpoints/zdr')).data,[]);
-await call('models?strict=true&bad=1',undefined,key,400);
 const body={model:'gpt-5.4-mini',messages:[{role:'user',content:'test'}]};
 const result=await call('chat/completions',body,client.key);
-assert.equal(result.channel.micro_gbp,26);
-assert.equal((await call('credits')).available_micro_gbp,49974);
-assert.equal((await call('statement?client=other',undefined,client.key)).total_micro_gbp,26);
-assert.match(await call('statement?client=demo&format=csv'),/synthetic/);
-assert.equal((await call('activity?group_by=provider')).usage[0].serving_provider,'openai');
-assert.match(await call('activity?format=csv'),/demo/);
-for(const cap of [null,undefined,0]){
-const k=await call('keys',{client:'demo',days:1,limit_micro_gbp:cap},key,201);
-if(cap===0)await call('chat/completions',body,k.key,402);
-}
-await call('keys',{client:'demo',days:1,limit_micro_gbp:-1},key,400);
-for(const model of ['claude-haiku-4-5-20251001','gemini-3.1-flash-lite']){
- const reply=await call('chat/completions',{...body,model},client.key);
- assert.equal(reply.choices[0].message.content,'ok');
- assert.ok(reply.channel.micro_gbp>0);
-}
-const vector={model:'text-embedding-3-small',input:'abc',dimensions:1,encoding_format:'base64'};
-assert.equal((await call('embeddings',vector,client.key)).data[0].embedding,'AACAPw==');
-await call('embeddings',{...vector,provider:{zdr:true}},client.key,400);
-await call('chat/completions',vector,client.key,400);
-const turn=await call('responses',{model:body.model,input:'hello',store:false},client.key);
-assert.equal(turn.output[0].content[0].text,'ok');
-assert.equal(turn.usage.total_tokens,24);
-await call('responses',{model:body.model,input:[...body.messages,...turn.output,...body.messages]},client.key);
-await call('responses',{model:body.model,input:'hello',store:true},client.key,400);
-assert.equal((await call('messages',{...body,max_tokens:5},key,403)).error.type,'permission_error');
-const msg=await mf.dispatchFetch('https://local.test/v1/messages',{method:'POST',headers:{'x-api-key':client.key,'Content-Type':'application/json'},body:JSON.stringify({...body,max_tokens:5})});
-assert.equal(msg.status,200);
-assert.equal((await msg.json()).content[0].text,'ok');
-const preset={slug:'short',config:{model:body.model,max_tokens:8}};
-await call('presets',preset,client.key,403);
-await call('presets',preset);
-const first=(await call('presets/short/revisions')).data[0];
-await call('presets',{...preset,config:{...preset.config,max_tokens:20}});
-await call('presets/short/restore',{revision:first.id});
-assert.deepEqual((await call('presets?slug=short')).data,preset);
-assert.equal((await call('presets/short/revisions')).data.length,3);
-await call('chat/completions',{model:'@preset/short',messages:body.messages},client.key);
-await call('chat/completions',{preset:'short',messages:body.messages,max_tokens:9},client.key,400);
-await call('chat/completions',{preset:'missing',messages:body.messages},client.key,404);
-await db.prepare("INSERT INTO openrouter_models(id,name,metadata,fetched_at) VALUES('a','one','{}','2026-01-01'),('b','two','{}','2026-01-01')").run();
-await db.prepare("INSERT INTO openrouter_model_metrics(id,weekly_usage,observed_at) VALUES('a',7,'2026-01-03'),('b',10,'2026-01-02')").run();
-const ranked=await call('rankings',undefined,client.key);
-assert.deepEqual(ranked.data.map(r=>[r.rank,r.model]),[[1,'b'],[2,'a']]);
-assert.equal(ranked.as_of,'2026-01-03');
-await call('rankings?window=7d&window=7d',undefined,key,400);
-await call('rankings',undefined,'invalid',401);
-const batch={requests:[{custom_id:'one',body}]}, idem={'Idempotency-Key':'demo'};
-const submit=(token,data=batch,status=201)=>call('batches',data,token,status,idem);
-await call('batches',batch,key,400);
-const [left,right]=await Promise.all([submit(key),submit(key)]);
-assert.equal(left.id,right.id);
-const job=await submit(client.key);
-assert.notEqual(job.id,left.id);
-await submit(client.key,{requests:[{custom_id:'two',body}]},409);
-await submit(client.key,{requests:[...batch.requests,...batch.requests]},400);
-assert.equal((await call('batches',undefined,client.key)).data.length,1);
-assert.equal((await call('batches')).data.length,2);
-await call('batches/'+left.id,undefined,client.key,404);
-await call('batches/'+job.id+'/results',undefined,client.key,202);
-assert.equal((await call('batches/'+job.id+'/cancel',{},client.key)).status,'cancelled');
-assert.equal((await call('batches/'+job.id)).status,'cancelled');
-await call('presets?slug=short',undefined,key,200,{},'DELETE');
-await call('presets/short/revisions',undefined,key,404);
-const upload={filename:'demo.txt',mime_type:'text/plain',content:'£'};
-await call('files',upload,client.key,403);
-await call('files',{...upload,filename:'../bad'},key,400);
-const file=await call('files',upload,key,201);
-assert.equal(file.size_bytes,2);
-assert.equal((await call('files/'+file.id)).content,upload.content);
-assert.equal((await call('files')).data.length,1);
-await call('files/'+file.id,undefined,key,204,{},'DELETE');
-await call('files/'+file.id,undefined,key,404);
-await call('containers',{network:'public'},key,400);
-const box=await call('containers',{network:'none'},key,201);
-assert.equal(box.status,'not_started');
-const dir='containers/'+box.id+'/files';
-const artifact=await call(dir,{name:'out.txt',content:'result'},key,201);
-assert.equal((await call(dir+'/'+artifact.id)).content,'result');
-await call(dir+'/'+artifact.id,undefined,key,200,{},'DELETE');
-await call(dir+'/'+artifact.id,undefined,key,404);
-for(const [path,settings] of [['private-endpoints',{model:'one',name:'test',weight:20}],['broadcasts/destinations',{events:['credit.low']}]]){
- const entry={...settings,url:'https://example.org/test'};
- await call(path,entry,client.key,403);
- await call(path,{...entry,url:'https://localhost/test'},key,400);
- const created=await call(path,entry,key,201);
- const item=path+'/'+created.id;
- assert.equal((await call(item)).url,entry.url);
- assert.equal((await call(item,{enabled:false},key,200,{},'PATCH')).enabled,false);
- assert.equal((await call(path)).data[0].enabled,false);
- await call(item,undefined,key,200,{},'DELETE');
- await call(item,undefined,key,404);
-}
+await call('chat/completions',body,client.key);
 await call('checkout',{credit_pence:1999},key,400);
 await call('checkout',{credit_pence:2000},client.key,403);
 const checkout=await call('checkout',{credit_pence:2000});
@@ -642,9 +449,6 @@ calls.length=0;
 const automatic=await preview({messages:body.messages});
 assert.equal(automatic.routes[0].provider,'google');
 assert.ok(automatic.routing_decision.price_comparison[0].estimated_cost_usd_nano>0);
-const ep=await call('embeddings/preview',vector,client.key);
-assert.equal(ep.input_count,1);
-assert.equal(ep.encoding_format,'base64');
 await preview({...body,model:'channel/auto',plugins:[{id:'auto-router'}]},400);
 await preview({...multi,provider:{zdr:true}},400);
 await preview({...multi,provider:{max_price:{prompt:0}}},400);
@@ -748,12 +552,6 @@ interrupt=true;
 const broken=await stream('chat/completions',body);
 assert.match(await broken.text(),/"billing_status":"pending"/);
 assert.equal(await db.prepare('SELECT actual FROM settlements WHERE request=?').bind(broken.headers.get('x-channel-request-id')).first(),null);
-const attempt=path=>mf.dispatchFetch('https://local.test/auth/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-for(let i=0;i<10;i++)assert.equal((await attempt(i%2?'signup':'login')).status,400);
-assert.equal((await attempt('login')).status,429);
-assert.equal((await attempt('logout')).status,200);
-await db.prepare('UPDATE auth_rate_limits SET window_started=unixepoch()-61').run();
-assert.equal((await attempt('signup')).status,400);
 const brokenId=broken.headers.get('x-channel-request-id');
 await tick();
 assert.equal(await db.prepare('SELECT actual FROM settlements WHERE request=?').bind(brokenId).first(),null);
