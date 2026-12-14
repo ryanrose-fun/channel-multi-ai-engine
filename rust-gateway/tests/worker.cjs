@@ -54,6 +54,10 @@ const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/ind
        events=[{id,model:payload.model,choices:[{delta:{content:'hello'}}]},
          {id,choices:[{delta:{content:' world'},finish_reason:'stop'}]},
          {id,choices:[],usage:{prompt_tokens:20,completion_tokens:4}}];
+       if(payload.tools){
+         events[0].choices[0].delta={tool_calls:[{index:0,id:'abc',type:'function',function:{name:'lookup',arguments:'{'}}]};
+         events[1].choices[0]={delta:{tool_calls:[{index:0,function:{arguments:'}'}}]},finish_reason:'tool_calls'};
+       }
        if(!interrupt)events.push('[DONE]');
      }else if(u.hostname==='api.anthropic.com'){
        events=[{type:'message_start',message:{id,model:payload.model,usage:{input_tokens:2},content:[]}},
@@ -313,6 +317,11 @@ for(const model of [body.model,'claude-haiku-4-5-20251001','gemini-3.1-flash-lit
  assert.equal(chunks.map(c=>c.choices[0].delta.content).join(''),'hello world');
  assert.equal(await balance(),start-last.channel.micro_gbp);
 }
+const toolStream=await stream('responses',{model:body.model,input:'hi',tools:[{type:'function',...fn.function}]});
+const toolFrames=(await toolStream.text()).trim().split('\n\n').map(s=>JSON.parse(s.split('\ndata: ')[1]));
+assert.deepEqual(toolFrames.map(e=>e.type),['response.created','response.in_progress','response.output_item.added','response.function_call_arguments.delta','response.function_call_arguments.done','response.output_item.done','response.completed']);
+assert.equal(toolFrames.at(-1).response.output[0].arguments,'{}');
+assert.equal(toolFrames.at(-1).response.output[0].call_id,'abc');
 const responseStream=await stream('responses',{model:body.model,input:'hi'});
 const events=(await responseStream.text()).trim().split('\n\n').map(s=>JSON.parse(s.split('\ndata: ')[1]));
 assert.equal(events[0].type,'response.created');

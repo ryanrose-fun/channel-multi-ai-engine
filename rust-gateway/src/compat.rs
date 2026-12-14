@@ -1,5 +1,7 @@
 #[path = "messages.rs"]
 mod anthropic;
+#[path = "responses.rs"]
+mod responses;
 use serde_json::{Value, json};
 
 fn text(value: &Value, types: &[&str], separator: &str) -> Result<String, &'static str> {
@@ -52,12 +54,15 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
         m.keys().any(|k| {
             !fields.contains(&k.as_str())
                 && !matches!(k.as_str(), "provider" | "models" | "plugins")
-                && !(messages
-                    && matches!(
-                        k.as_str(),
-                        "temperature" | "top_p" | "stop_sequences" | "tools" | "tool_choice"
-                    ))
-                && (messages || k != "preset")
+                && !matches!(
+                    k.as_str(),
+                    "temperature" | "top_p" | "tools" | "tool_choice"
+                )
+                && if messages {
+                    k != "stop_sequences"
+                } else {
+                    !matches!(k.as_str(), "preset" | "text" | "parallel_tool_calls")
+                }
         })
     }) || b.get("store").is_some_and(|s| s != false)
         || b.get("stream")
@@ -73,12 +78,18 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
         let content = if messages {
             text(sys, &["text"], "\n\n")?
         } else {
-            sys.as_str().ok_or("Supply text instructions")?.to_string()
+            sys.as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or("Supply text instructions")?
+                .to_string()
         };
         turns.push(json!({"role":"system","content":content}));
     }
     let input = &b[fields[2]];
     if !messages && input.is_string() {
+        if input.as_str().unwrap().trim().is_empty() {
+            return Err("Empty input");
+        }
         turns.push(json!({"role":"user","content":input}))
     } else {
         for item in input
@@ -86,6 +97,9 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
             .filter(|a| !a.is_empty())
             .ok_or("Supply a non-empty conversation")?
         {
+            if !messages && responses::function(item, &mut turns)? {
+                continue;
+            }
             let role = item["role"].as_str().ok_or("Missing role")?;
             if item.as_object().unwrap().keys().any(|k| {
                 !matches!(k.as_str(), "role" | "content")
@@ -102,20 +116,16 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
                 anthropic::turn(item, &mut turns)?;
                 continue;
             }
-            let types: &[&str] = if role == "assistant" {
-                &["output_text", "text"]
-            } else {
-                &["input_text", "text"]
-            };
-            let content = text(&item["content"], types, "")?;
-            if content.trim().is_empty() {
-                return Err("Empty message");
-            }
+            let content = responses::content(item)?;
             if instruction && !turns.is_empty() {
                 if turns.len() != 1 || turns[0]["role"] != role {
                     return Err("Place one kind of instruction before the conversation");
                 }
-                let joined = format!("{}\n\n{}", turns[0]["content"].as_str().unwrap(), content);
+                let joined = format!(
+                    "{}\n\n{}",
+                    turns[0]["content"].as_str().unwrap(),
+                    content.as_str().unwrap()
+                );
                 turns[0]["content"] = json!(joined);
             } else {
                 turns.push(json!({"role":role,"content":content}))
@@ -138,10 +148,12 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
     }
     if messages {
         anthropic::options(b, &mut out)?;
-        for k in ["temperature", "top_p"] {
-            if let Some(v) = b.get(k) {
-                out[k] = v.clone()
-            }
+    } else {
+        responses::options(b, &mut out)?;
+    }
+    for k in ["temperature", "top_p"] {
+        if let Some(v) = b.get(k) {
+            out[k] = v.clone()
         }
     }
     Ok(out)
@@ -177,7 +189,11 @@ pub fn reply(path: &str, status: u16, mut v: Value, limit: Option<u64>, now: u64
     if messages {
         return anthropic::result(&v, id, usage);
     }
-    let state = if reason == "stop" {
+    let reason = match c["native_finish_reason"].as_str() {
+        Some(s @ ("pause_turn" | "model_context_window_exceeded")) => s,
+        _ => reason,
+    };
+    let state = if matches!(reason, "stop" | "tool_calls") {
         "completed"
     } else {
         "incomplete"
@@ -203,7 +219,7 @@ pub fn reply(path: &str, status: u16, mut v: Value, limit: Option<u64>, now: u64
     } else {
         json!({"type":"output_text","text":content,"annotations":[]})
     };
-    let mut result = json!({"id":id,"object":"response","created_at":v["created"].as_u64().unwrap_or(now),"model":v["model"],"status":state,"error":null,"store":false,"incomplete_details":detail,"output":[{"type":"message","id":format!("msg_{id}"),"role":"assistant","status":state,"content":[block]}],"usage":usage,"channel":v["channel"]});
+    let mut result = json!({"id":id,"object":"response","created_at":v["created"].as_u64().unwrap_or(now),"model":v["model"],"status":state,"error":null,"store":false,"incomplete_details":detail,"output":responses::output(id,state,&c["message"],block),"usage":usage,"channel":v["channel"]});
     if let Some(n) = limit {
         result["max_output_tokens"] = json!(n)
     }

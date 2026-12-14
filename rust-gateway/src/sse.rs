@@ -10,6 +10,7 @@ use worker::*;
 pub struct Output {
     tx: UnboundedSender<Result<Vec<u8>>>,
     responses: bool,
+    started: std::cell::Cell<bool>,
     usage: bool,
     id: String,
     limit: Option<u64>,
@@ -23,23 +24,16 @@ impl Output {
         out.headers_mut().set("X-Channel-Request-Id", id)?;
         let this = Self {
             tx,
+            started: Default::default(),
             responses: path == "/v1/responses",
             usage: body["stream_options"]["include_usage"] != false,
             id: id.to_owned(),
             limit: body["max_tokens"].as_u64(),
         };
         if this.responses {
-            let mut v = json!({"id":id,"object":"response","created_at":Date::now().as_millis()/1000,"status":"in_progress","error":null,"incomplete_details":null,"output":[],"model":body["model"],"store":false});
+            let v = json!({"id":id,"object":"response","created_at":Date::now().as_millis()/1000,"status":"in_progress","error":null,"incomplete_details":null,"output":[],"model":body["model"],"store":false});
             this.response_event("response.created", &v);
             this.response_event("response.in_progress", &v);
-            v["output_index"] = json!(0);
-            v["item"] = json!({"id":format!("msg_{id}"),"type":"message","role":"assistant","status":"in_progress","content":[]});
-            this.response_event("response.output_item.added", &v);
-            v.as_object_mut().unwrap().remove("item");
-            v["item_id"] = json!(format!("msg_{id}"));
-            v["content_index"] = json!(0);
-            v["part"] = json!({"type":"output_text","text":"","annotations":[]});
-            this.response_event("response.content_part.added", &v);
         }
         Ok((this, out))
     }
@@ -54,13 +48,35 @@ impl Output {
     fn response_event(&self, kind: &str, v: &V) {
         self.event(kind, json!({"response":v}))
     }
+    fn start_message(&self, refusal: bool) {
+        if self.started.replace(true) {
+            return;
+        }
+        let id = format!("msg_{}", self.id);
+        self.event("response.output_item.added",json!({"output_index":0,"item":{"id":id,"type":"message","status":"in_progress","role":"assistant","content":[]}}));
+        let part = if refusal {
+            json!({"type":"refusal","refusal":""})
+        } else {
+            json!({"type":"output_text","text":"","annotations":[]})
+        };
+        self.event(
+            "response.content_part.added",
+            json!({"output_index":0,"content_index":0,"item_id":id,"part":part}),
+        );
+    }
     fn chunk(&self, v: V) {
         if self.responses {
-            if let Some(delta) = v["choices"][0]["delta"]["content"]
-                .as_str()
-                .filter(|v| !v.is_empty())
-            {
-                self.event("response.output_text.delta",json!({"item_id":format!("msg_{}",self.id),"output_index":0,"content_index":0,"delta":delta}))
+            for (key, kind) in [
+                ("content", "response.output_text.delta"),
+                ("refusal", "response.refusal.delta"),
+            ] {
+                if let Some(delta) = v["choices"][0]["delta"][key]
+                    .as_str()
+                    .filter(|d| !d.is_empty())
+                {
+                    self.start_message(key == "refusal");
+                    self.event(kind,json!({"item_id":format!("msg_{}",self.id),"output_index":0,"content_index":0,"delta":delta}))
+                }
             }
         } else {
             self.send(format!("data: {v}\n\n"))
@@ -121,17 +137,42 @@ impl Output {
             self.limit,
             Date::now().as_millis() / 1000,
         );
-        let item = &final_data["output"][0];
-        let part = &item["content"][0];
-        self.event("response.output_text.done",json!({"item_id":item["id"],"output_index":0,"content_index":0,"text":part["text"].as_str().unwrap_or_default()}));
-        self.event(
-            "response.content_part.done",
-            json!({"item_id":item["id"],"output_index":0,"content_index":0,"part":part}),
-        );
-        self.event(
-            "response.output_item.done",
-            json!({"item":item,"output_index":0}),
-        );
+        for (index, item) in final_data["output"].as_array().unwrap().iter().enumerate() {
+            if item["type"] == "function_call" {
+                let mut pending = item.clone();
+                pending["status"] = json!("in_progress");
+                pending["arguments"] = json!("");
+                self.event(
+                    "response.output_item.added",
+                    json!({"output_index":index,"item":pending}),
+                );
+                self.event(
+                    "response.function_call_arguments.delta",
+                    json!({"item_id":item["id"],"output_index":index,"delta":item["arguments"]}),
+                );
+                self.event("response.function_call_arguments.done",json!({"item_id":item["id"],"output_index":index,"arguments":item["arguments"]}));
+            } else {
+                let part = &item["content"][0];
+                let refusal = part["type"] == "refusal";
+                self.start_message(refusal);
+                let mut done = json!({"item_id":item["id"],"output_index":index,"content_index":0});
+                let key = if refusal { "refusal" } else { "text" };
+                done[key] = part[key].clone();
+                self.event(
+                    if refusal {
+                        "response.refusal.done"
+                    } else {
+                        "response.output_text.done"
+                    },
+                    done,
+                );
+                self.event("response.content_part.done",json!({"item_id":item["id"],"output_index":index,"content_index":0,"part":part}));
+            }
+            self.event(
+                "response.output_item.done",
+                json!({"item":item,"output_index":index}),
+            );
+        }
         self.response_event(
             if final_data["status"] == "completed" {
                 "response.completed"
