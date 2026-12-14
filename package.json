@@ -2,6 +2,8 @@
   "name": "channel-ledger",
   "private": true,
   "scripts": {
+    "fixtures:build": "cd channel-fixtures && cargo build --locked --target wasm32-unknown-unknown && wasm-bindgen --target nodejs --out-dir dist target/wasm32-unknown-unknown/debug/channel_fixtures.wasm",
+    "prebench": "npm run fixtures:build",
     "bench": "cd rust-gateway && worker-build --dev --out-dir build-bench . -- --features ledger-bench && cargo test --locked --test workflows --features ledger-bench ledger_burst -- --ignored --nocapture",
     "docs:build": "cargo run --locked --manifest-path channel-tools/Cargo.toml --bin docs && cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site"
   },

@@ -88,8 +88,13 @@ migrated. Passing Rust unit tests alone does not count as a backlog package pass
 
 ## Offline Worker integration tests
 
-Run `worker-build --release` from `rust-gateway`. Install Miniflare 5.20261019.2-beta
-or set `CHANNEL_MINIFLARE` to its absolute module directory. The harness creates
+Run `worker-build --release` from `rust-gateway`. From the repository root,
+run `npm install` for the pinned Miniflare version or set `CHANNEL_MINIFLARE`
+to its absolute module directory. Install the wasm32-unknown-unknown target
+and wasm-bindgen-cli 0.2.130 as described in the root README. Run
+`npm run fixtures:build` to compile the Rust adapter in `channel-fixtures`.
+The generated Node bindings in `channel-fixtures/dist` load Miniflare.
+The harness creates
 a disposable D1 database, applies the migrations and intercepts outbound requests.
 It uses synthetic keys and provider responses. No live credentials are needed.
 With the same build and Miniflare installation, run the Rust HTTP workflows
@@ -124,12 +129,14 @@ Send a client bearer key, a model ID from /v1/models/user and alternating text m
 
 ## Checks
 
-Install the pinned Miniflare development dependency by running `npm install`
-in the repository root. From `rust-gateway`, run the local Worker tests after
+From the repository root, run the local Worker tests after
 building the WebAssembly module. These commands use local D1 and R2 fixtures
 and simulated upstream providers.
 
 ```powershell
+npm install
+npm run fixtures:build
+cd rust-gateway
 worker-build --dev
 cargo test --locked --test workflows -- --ignored
 ```

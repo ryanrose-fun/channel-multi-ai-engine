@@ -1,4 +1,4 @@
-//! Run after worker-build with cargo test --test workflows -- --ignored.
+//! Build with npm run fixtures:build and worker-build before cargo test --test workflows -- --ignored.
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,7 +22,7 @@ impl Worker {
                     .parent()
                     .unwrap(),
             )
-            .arg("rust-gateway/tests/worker.cjs")
+            .arg("channel-fixtures/dist/channel_fixtures.js")
             .args(options)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
