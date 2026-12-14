@@ -1,5 +1,7 @@
 #![recursion_limit = "256"]
 
+#[cfg(target_arch = "wasm32")]
+mod exports;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -3232,12 +3234,12 @@ async fn key_management(
     path: &str,
 ) -> worker::Result<Option<worker::Response>> {
     use worker::*;
-    if path != "/v1/keys" && !path.starts_with("/v1/keys/") {
+    if !matches!(path,"/v1/clients"|"/v1/statement") && path != "/v1/keys" && !path.starts_with("/v1/keys/") {
         return Ok(None);
     }
 
     let method = req.method().to_string();
-    let is_collection = path == "/v1/keys";
+    let is_collection = matches!(path,"/v1/keys"|"/v1/clients"|"/v1/statement");
     if (is_collection && !matches!(method.as_str(), "GET" | "POST"))
         || (!is_collection && !matches!(method.as_str(), "GET" | "POST" | "PATCH" | "DELETE"))
     {
@@ -3304,6 +3306,9 @@ async fn key_management(
             return Ok(Some(unauthorized()?));
         }
     }
+    if path == "/v1/statement" {
+        return exports::statement(req, &db, &owner).await.map(Some);
+    }
     if owner.client.is_some() {
         let mut response = Response::from_json(&json!({"error":"Use a workspace management key"}))?
             .with_status(403);
@@ -3311,6 +3316,9 @@ async fn key_management(
         return Ok(Some(response));
     }
 
+    if path == "/v1/clients" {
+        return exports::clients(req, &db, &owner.agency).await.map(Some);
+    }
     if is_collection && method == "GET" {
         let url = req.url()?;
         let offsets: Vec<String> = url
