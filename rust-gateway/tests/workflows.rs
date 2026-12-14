@@ -237,6 +237,7 @@ fn workspace_privacy_and_concurrent_topups() {
     let models = w.get(&key, "models/user", 200);
     let rows = models["data"].as_array().unwrap();
     assert!(!rows.is_empty());
+    assert!(rows.iter().all(|row| row["id"] != "gpt-5.4-mini"));
     assert!(
         rows.iter()
             .all(|r| !r["id"].as_str().unwrap().starts_with("openai/"))

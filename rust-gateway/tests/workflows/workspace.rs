@@ -625,3 +625,260 @@ fn workspace_files_artifacts_and_destinations() {
         w.get(key, item, 404);
     }
 }
+
+fn account(w: &mut Worker, token: &str, path: &str, data: Value, status: u16) -> Value {
+    let mut req = json!({"method":"GET","path":format!("/v1/{path}"),"headers":{"cookie":format!("__Host-channel={token}"),"content-type":"application/json"}});
+    if !data.is_null() {
+        req["method"] = json!("POST");
+        req["body"] = data;
+    }
+    reply(&w.send(req), status)
+}
+fn session_token(w: &mut Worker) -> String {
+    let token = "d".repeat(64);
+    w.sql("INSERT INTO members(email,agency,salt,verifier) VALUES('fixture@example.invalid','a','salt','verifier')",json!([]));
+    w.sql(
+        "INSERT INTO sessions VALUES(?,'a',unixepoch()+120)",
+        json!([digest(&token)]),
+    );
+    token
+}
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn checkout_integrity_and_recurring_payments() {
+    let (mut w, owner, client) = Worker::start().seed_client();
+    let balance = |w: &mut Worker| {
+        w.get(&owner, "credits", 200)["available_micro_gbp"]
+            .as_i64()
+            .unwrap()
+    };
+    let start = balance(&mut w);
+    w.call(
+        &owner,
+        "POST",
+        "checkout",
+        json!({"credit_pence":1999}),
+        400,
+    );
+    w.call(
+        &client,
+        "POST",
+        "checkout",
+        json!({"credit_pence":2000}),
+        403,
+    );
+    let checkout = w.call(
+        &owner,
+        "POST",
+        "checkout",
+        json!({"credit_pence":2000}),
+        200,
+    );
+    let path = format!("checkout?order={}", checkout["id"].as_str().unwrap());
+    assert_eq!(w.get(&owner, &path, 200)["state"], "pending");
+    let order = w.send(json!({"order":"mock-0","patch":{"state":"completed"}}));
+    assert_eq!(order["amount"], 2090);
+    for (field, value) in [
+        ("amount", json!(1)),
+        ("currency", json!("USD")),
+        ("id", json!("wrong")),
+        ("merchant_order_data", json!({"reference":"wrong"})),
+    ] {
+        w.send(json!({"order":"mock-0","patch":{(field):value}}));
+        w.get(&owner, &path, 502);
+        w.send(json!({"order":"mock-0","patch":{(field):order[field]}}));
+    }
+    assert_eq!(balance(&mut w), start);
+    let req = json!({"path":format!("/v1/{path}"),"method":"GET","headers":{"authorization":format!("Bearer {owner}")}});
+    let batch = w.send(json!({"batch":[req,req]}));
+    for i in 0..2 {
+        reply(&batch[i], 200);
+    }
+    assert_eq!(balance(&mut w), start + 20_000_000);
+    let token = session_token(&mut w);
+    assert_eq!(
+        account(&mut w, &token, "transactions", Value::Null, 200)["transactions"][0]["credit_pence"],
+        2000
+    );
+    w.get(&client, "transactions", 403);
+    let auto = "auto-topup";
+    w.call(&owner, "POST", auto, json!({"action":"enable"}), 400);
+    assert_eq!(
+        w.call(&owner, "POST", auto, json!({"action":"setup"}), 200)["token"],
+        "fixture"
+    );
+    w.call(&owner, "POST", auto, json!({"action":"confirm"}), 200);
+    assert_eq!(w.get(&owner, auto, 200)["card"], "1234");
+    w.call(
+        &owner,
+        "POST",
+        auto,
+        json!({"action":"enable","threshold":3000,"amount":2000}),
+        200,
+    );
+    w.send(json!({"ticks":2}));
+    assert_eq!(w.send(json!({"ticks":1}))["payments"], 1);
+    assert_eq!(balance(&mut w), start + 40_000_000);
+    w.call(&owner, "POST", auto, json!({"action":"disable"}), 200);
+    assert_eq!(w.get(&owner, auto, 200)["enabled"], false);
+}
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn account_and_key_policy_visibility() {
+    let (mut w, owner, client) = Worker::start().seed_client();
+    let token = session_token(&mut w);
+    let session =
+        |w: &mut Worker, path: &str, data: Value, status| account(w, &token, path, data, status);
+    let privacy = "account/privacy";
+    let policy = "guardrails/workspace";
+    let model = "gpt-5.4-mini";
+    let visible = |w: &mut Worker| {
+        w.get(&client, "models/user", 200)["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == model)
+    };
+    let clear = json!({"zdr":false,"blocked":[]});
+    w.get(&owner, privacy, 403);
+    assert_eq!(session(&mut w, privacy, Value::Null, 200), clear);
+    session(
+        &mut w,
+        privacy,
+        json!({"zdr":true,"blocked":["unknown"]}),
+        400,
+    );
+    session(
+        &mut w,
+        privacy,
+        json!({"zdr":false,"blocked":["openai","openai"]}),
+        200,
+    );
+    assert_eq!(
+        session(&mut w, privacy, Value::Null, 200)["blocked"],
+        json!(["openai"])
+    );
+    assert_eq!(w.get(&owner, policy, 200)["blocked"], json!(["openai"]));
+    for (path, field) in [("models/user", "owned_by"), ("providers/user", "slug")] {
+        assert!(
+            session(&mut w, path, Value::Null, 200)["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row[field] != "openai")
+        );
+    }
+    assert!(!visible(&mut w));
+    session(&mut w, privacy, clear, 200);
+    assert!(visible(&mut w));
+    w.get(&client, policy, 403);
+    let rules = json!({"providers":null,"models":null,"zdr":false,"tools":false});
+    let mut filter = rules.clone();
+    filter["models"] = json!(["unknown"]);
+    w.call(&owner, "POST", policy, filter.clone(), 400);
+    filter["models"] = json!([model]);
+    filter["providers"] = json!(["google"]);
+    w.call(&owner, "POST", policy, filter, 200);
+    assert!(!visible(&mut w));
+    assert_eq!(w.get(&owner, policy, 200)["models"], json!([model]));
+    w.call(&owner, "POST", policy, rules, 200);
+    let guard = format!("guardrails/keys/{}", digest(&client));
+    w.call(
+        &owner,
+        "PUT",
+        &guard,
+        json!({"allowed_providers":["google","google"]}),
+        400,
+    );
+    w.call(
+        &owner,
+        "PUT",
+        &guard,
+        json!({"allowed_providers":["google"]}),
+        200,
+    );
+    assert_eq!(
+        w.get(&owner, &guard, 200)["allowed_providers"],
+        json!(["google"])
+    );
+    assert!(!visible(&mut w));
+    w.call(&owner, "DELETE", &guard, Value::Null, 200);
+    assert!(visible(&mut w));
+    w.call(
+        &owner,
+        "POST",
+        "guardrails/providers",
+        json!({"providers":[]}),
+        200,
+    );
+    assert!(!visible(&mut w));
+    w.call(&owner, "DELETE", "guardrails/providers", Value::Null, 200);
+    let ips = "security/ips";
+    session(&mut w, ips, json!({"addresses":["bad"]}), 400);
+    session(
+        &mut w,
+        ips,
+        json!({"addresses":["2001:db8::1","2001:0db8::1"]}),
+        200,
+    );
+    assert_eq!(
+        session(&mut w, ips, Value::Null, 200)["addresses"],
+        json!(["2001:db8::1"])
+    );
+    w.get(&owner, "logs", 401);
+    session(&mut w, ips, json!({"addresses":[]}), 200);
+    w.sql(
+        "DELETE FROM sessions WHERE digest=?",
+        json!([digest(&token)]),
+    );
+    session(&mut w, privacy, Value::Null, 403);
+}
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn scoped_log_pages_and_duplicate_provider_ids() {
+    let (mut w, owner, client) = Worker::start().seed_client();
+    let body = json!({"model":"gpt-5.4-mini","messages":[{"role":"user","content":"test"}]});
+    let first = w.call(&client, "POST", "chat/completions", body.clone(), 200);
+    let id = first["channel"]["request"].as_str().unwrap();
+    w.call(&client, "POST", "chat/completions", body.clone(), 200);
+    w.get(&client, "logs", 403);
+    w.get(&owner, "logs?days=8", 400);
+    w.get(&owner, "logs?limit=501", 400);
+    let page = w.get(&owner, "logs?limit=1", 200);
+    assert_eq!(page["next_cursor"], page["logs"][0]["request"]);
+    let next = w.get(
+        &owner,
+        &format!(
+            "logs?limit=1&cursor={}",
+            page["next_cursor"].as_str().unwrap()
+        ),
+        200,
+    );
+    assert_ne!(page["logs"][0]["request"], next["logs"][0]["request"]);
+    w.get(&owner, &format!("logs?client=other&cursor={id}"), 400);
+    let path = format!("generation?id={id}");
+    let receipt = w.get(&client, &path, 200);
+    let data = &receipt["data"];
+    assert_eq!(data["status"], "settled");
+    assert_eq!(data["micro_gbp"], 26);
+    assert_eq!(data["serving_provider"], "openai");
+    assert_eq!(
+        data["attempts"].as_array().unwrap().last().unwrap()["provider"],
+        "openai"
+    );
+    let other = w.call(&owner, "POST", "clients", json!({"name":"other"}), 201);
+    let key = other["key"].as_str().unwrap();
+    w.get(key, &path, 404);
+    let duplicate = w.call(key, "POST", "chat/completions", body, 200);
+    assert_eq!(
+        w.get(key, "generation?id=synthetic", 200)["data"]["id"],
+        duplicate["channel"]["request"]
+    );
+    assert_eq!(
+        w.get(&client, "generation?id=synthetic", 200)["data"]["client"],
+        "demo"
+    );
+}
