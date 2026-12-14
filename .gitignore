@@ -57,3 +57,4 @@ cloudflare-public/carousel/
 # Generated browser WebAssembly and wasm-bindgen runtime
 /cloudflare-public/wasm/
 /channel-site/build/
+/dashboard/wasm/

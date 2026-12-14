@@ -1,0 +1,129 @@
+[
+  {
+    "title": "Welcome to Channel",
+    "copy": "Try the journey from sign-up to your first statement. All figures in this demo are simulated.",
+    "rows": [],
+    "next": "Create demo account",
+    "label": "Account"
+  },
+  {
+    "title": "Your workspace",
+    "copy": "Your account is ready. Add credits to fund your first request.",
+    "rows": [
+      [
+        "Available credit",
+        "£0.00"
+      ]
+    ],
+    "next": "Buy credits",
+    "label": "Workspace"
+  },
+  {
+    "title": "Card checkout",
+    "copy": "Confirm a sample top-up using the demo card.",
+    "rows": [
+      [
+        "Model credits",
+        "£20.00"
+      ],
+      [
+        "Channel fee · 4.5%",
+        "£0.90"
+      ],
+      [
+        "Card total",
+        "£20.90"
+      ]
+    ],
+    "next": "Confirm demo payment",
+    "label": "Credits"
+  },
+  {
+    "title": "Payment received",
+    "copy": "Your wallet is funded. Give your first application its own key.",
+    "rows": [
+      [
+        "Available credit",
+        "£20.00"
+      ],
+      [
+        "Fee paid at top-up",
+        "£0.90"
+      ]
+    ],
+    "next": "Create API key",
+    "label": "Credits"
+  },
+  {
+    "title": "Your first API key",
+    "copy": "The demo key is ready for the example application.",
+    "rows": [
+      [
+        "Application",
+        "First app"
+      ],
+      [
+        "Example key",
+        "demo_first_app"
+      ]
+    ],
+    "next": "Try a request",
+    "label": "Keys"
+  },
+  {
+    "title": "Ask OpenAI",
+    "copy": "What is the SI unit of electric current?",
+    "rows": [
+      [
+        "Model",
+        "GPT-5.4 mini"
+      ],
+      [
+        "Application",
+        "First app"
+      ]
+    ],
+    "next": "Send demo question",
+    "label": "Chat"
+  },
+  {
+    "title": "The ampere (A).",
+    "copy": "Your sample request is complete.",
+    "rows": [
+      [
+        "Input / output tokens",
+        "21 / 16"
+      ],
+      [
+        "Model cost",
+        "£0.000068"
+      ]
+    ],
+    "next": "View statement",
+    "label": "Chat"
+  },
+  {
+    "title": "Client statement",
+    "copy": "First app · Demo activity",
+    "rows": [
+      [
+        "Completed requests",
+        "1"
+      ],
+      [
+        "Model usage",
+        "£0.000068"
+      ],
+      [
+        "Remaining credits",
+        "£19.999932"
+      ],
+      [
+        "Additional card charge",
+        "£0.00"
+      ]
+    ],
+    "next": "Start again",
+    "label": "Statement"
+  }
+]

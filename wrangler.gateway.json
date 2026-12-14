@@ -1,5 +1,6 @@
 {
   "name": "open-multi-model-gateway-api",
+  "build": {"command":"cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site -- --dashboard"},
   "d1_databases": [
     {
       "binding": "DB",

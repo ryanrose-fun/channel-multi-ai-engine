@@ -62,6 +62,13 @@ and its JavaScript loader in `cloudflare-public/wasm/`. Include this directory
 when publishing. Serve the site over HTTP with the `application/wasm` MIME
 type. Set `WASM_BINDGEN` to the CLI executable if it is outside PATH.
 
+Build the account dashboard separately with
+`cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site -- --dashboard`.
+This compiles `channel-dashboard` into `dashboard/wasm/` for the onboarding
+demo and workspace. Include the generated directory when serving dashboard assets.
+Run `cargo test --locked --manifest-path channel-dashboard/Cargo.toml` for
+the dashboard unit tests. The checkout popup loads the merchant SDK on demand.
+
 The current homepage uses the fibre animation. For a page using the
 alternative interactive globe, set `CHANNEL_WEB_GLOBE=1` in the build
 environment before running the site command. Include a sized canvas with
