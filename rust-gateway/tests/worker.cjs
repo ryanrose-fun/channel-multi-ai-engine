@@ -3,8 +3,30 @@ const {readFileSync,readdirSync}=require('node:fs');
 const assert=require('node:assert/strict');
 const digest=k=>require('node:crypto').createHash('sha256').update(k).digest('hex');
 const key='ch_'+'a'.repeat(64);
-const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/index.js'},{type:'CompiledWasm',path:'rust-gateway/build/index_bg.wasm'}],compatibilityDate:'2025-09-01',d1Databases:['DB'],bindings:{CHANNEL_LIVE_PROVIDERS:'enabled',OPENAI_API_KEY:'mock',ANTHROPIC_API_KEY:'mock',GEMINI_API_KEY:'mock'},outboundService:async req=>{
+const orders=new Map();
+let payments=0;
+const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/index.js'},{type:'CompiledWasm',path:'rust-gateway/build/index_bg.wasm'}],compatibilityDate:'2025-09-01',d1Databases:['DB'],bindings:{REVOLUT_SECRET:'test',CHANNEL_LIVE_PROVIDERS:'enabled',OPENAI_API_KEY:'mock',ANTHROPIC_API_KEY:'mock',GEMINI_API_KEY:'mock'},outboundService:async req=>{
  const u=new URL(req.url);
+ if(u.hostname==='merchant.revolut.com'){
+   assert.equal(req.headers.get('Authorization'),'Bearer test');
+   if(u.pathname==='/api/customers')return Response.json({id:'customer'});
+   if(u.pathname==='/api/customers/customer/payment-methods')return Response.json([{id:'card',type:'card',saved_for:'merchant',last_four:'1234'}]);
+   if(u.pathname==='/api/orders'){
+     const body=await req.json(),id='mock-'+orders.size;
+     const order={...body,id,token:'fixture',checkout_url:'https://checkout.revolut.com/test',state:'pending'};
+     if(!body.amount)Object.assign(order,{state:'completed',payments:[{payment_method:{id:'card'}}]});
+     orders.set(id,order);
+     return Response.json(order);
+   }
+   const order=orders.get(u.pathname.split('/')[3]);
+   if(u.pathname.endsWith('/payments')){
+     assert.equal((await req.json()).saved_payment_method.id,'card');
+     payments++;
+     order.state='completed';
+     return new Response(null,{status:204});
+   }
+   return Response.json(order);
+ }
  if(u.hostname==='api.frankfurter.dev')return Response.json({base:'USD',rates:{GBP:0.8,EUR:0.9},date:'2026-01-01'});
  if(u.hostname==='api.openai.com'&&u.pathname==='/v1/embeddings')return Response.json({model:'text-embedding-3-small',data:[{index:0,embedding:[1]}],usage:{prompt_tokens:100,total_tokens:100}},{headers:{'x-request-id':'vector'}});
  if(u.hostname==='api.openai.com')return Response.json({model:'gpt-5.4-mini',id:'synthetic',usage:{prompt_tokens:20,completion_tokens:4},choices:[{message:{content:'ok'},finish_reason:'stop'}]});
@@ -129,5 +151,36 @@ for(const [path,settings] of [['private-endpoints',{model:'one',name:'test',weig
  await call(item,undefined,key,200,{},'DELETE');
  await call(item,undefined,key,404);
 }
+await call('checkout',{credit_pence:1999},key,400);
+await call('checkout',{credit_pence:2000},client.key,403);
+const checkout=await call('checkout',{credit_pence:2000});
+const statusPath='checkout?order='+checkout.id;
+const order=orders.get('mock-0');
+assert.equal(order.amount,2090);
+assert.equal((await call(statusPath)).state,'pending');
+const balance=async()=> (await call('credits')).available_micro_gbp;
+const start=await balance();
+order.state='completed';
+for(const [k,v] of Object.entries({amount:1,currency:'USD',id:'wrong',merchant_order_data:{reference:'wrong'}})){
+ const old=order[k];order[k]=v;await call(statusPath,undefined,key,502);order[k]=old;
+}
+assert.equal(await balance(),start);
+await Promise.all([call(statusPath),call(statusPath)]);
+assert.equal(await balance(),start+20000000);
+await db.prepare("INSERT INTO members(email,agency,salt,verifier) VALUES('fixture@example.invalid','work','salt','verifier')").run();
+const auto=(action,args={},code=200)=>call('auto-topup',{action,...args},key,code);
+await auto('enable',{},400);
+assert.equal((await auto('setup')).token,'fixture');
+await auto('confirm');
+assert.equal((await call('auto-topup')).card,'1234');
+await auto('enable',{threshold:3000,amount:2000});
+const service=await mf.getWorker('test');
+const tick=()=>service.scheduled({cron:'* * * * *',scheduledTime:Date.now()});
+await Promise.all([tick(),tick()]);
+await tick();
+assert.equal(payments,1);
+assert.equal(await balance(),start+40000000);
+await auto('disable');
+assert.equal((await call('auto-topup')).enabled,false);
 }finally{await mf.dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1})

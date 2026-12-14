@@ -52,7 +52,7 @@ pub async fn permitted(req: &Request, db: &D1Database, digest: &str, r: Route) -
         .await?
         == Some(1))
 }
-async fn fetch(req: Request) -> Result<Response> {
+pub(super) async fn fetch(req: Request) -> Result<Response> {
     let signal = AbortSignal::from(web_sys::AbortSignal::timeout_with_u32(60000));
     Fetch::Request(req).send_with_signal(&signal).await
 }

@@ -1,10 +1,13 @@
 name = "channel-rust-preview"
-main = "build/worker/shim.mjs"
+main = "build/index.js"
 compatibility_date = "2025-09-01"
 workers_dev = false
 
 [build]
 command = "worker-build --release"
+
+[triggers]
+crons = ["*/10 * * * *"]
 
 # Local-only D1 binding. Production credentials and resources are intentionally
 # not configured in this preview file.

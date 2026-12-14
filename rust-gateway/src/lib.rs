@@ -2,6 +2,8 @@
 
 #[cfg(target_arch = "wasm32")]
 mod batches;
+#[cfg(target_arch = "wasm32")]
+mod billing;
 pub mod compat;
 #[cfg(target_arch = "wasm32")]
 mod destinations;
@@ -187,7 +189,8 @@ fn rust_openapi_document() -> Value {
             "/v1/presets/{slug}/restore":{"parameters":[{"name":"slug","in":"path","required":true,"schema":{"type":"string"}}],"post":{"summary":"Restore a preset revision","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
             "/v1/embeddings":{"post":{"summary":"Embed one to 64 text inputs","security":secured,"responses":{"200":{"description":"Embedding vectors and receipt","content":api_json}}}},
             "/v1/chat/completions":{"post":{"tags":["Fixture inference"],"summary":"Run direct text chat or the synthetic fixture","description":"Direct calls require CHANNEL_LIVE_PROVIDERS=enabled and a configured model from /v1/models/user. When CHANNEL_FIXTURE_MODE=enabled, accepts non-streaming channel/test-fixture chat and recognizes channel/free. The free pool is currently empty and returns no_free_route before reservation. Fixture completions make no provider call, settles a synthetic 1 micro-GBP charge, and returns a synthetic receipt. Do not use as production inference.","security":secured,"requestBody":json_request(&["model","messages"],json!({"model":{"type":"string"},"max_tokens":{"type":"integer","minimum":1,"maximum":256},"max_completion_tokens":{"type":"integer","minimum":1,"maximum":256},"messages":{"type":"array","items":{"type":"object"}},"stream":{"const":false}})),"responses":{"200":{"description":"Completion and receipt","content":api_json},"400":{"description":"Invalid fixture request"},"401":{"description":"Invalid client key"},"402":{"description":"Insufficient credit or key spend cap exceeded"},"403":{"description":"Client key required"},"502":{"description":"Provider failure. Inspect billing_status before retrying."},"503":{"description":"No free route is available, fixture is disabled, or a real provider adapter is unavailable"}}}},
-            "/v1/checkout":{"get":{"tags":["Preview"],"summary":"Read a checkout order status","description":"Fail-closed preview: no Revolut adapter is configured. A known order cannot be verified and returns 503; no payment is completed.","security":workspace_secured,"parameters":[{"name":"order","in":"query","required":true,"schema":{"type":"string"}}],"responses":{"404":{"description":"Unknown workspace order"},"503":{"description":"Revolut adapter unavailable"}}},"post":{"tags":["Preview"],"summary":"Create a top-up checkout","description":"Validates amount and configuration, then returns 503 because no Revolut adapter exists. It does not create an order or add credit.","security":workspace_secured,"requestBody":json_request(&["credit_pence"],json!({"credit_pence":{"type":"integer","minimum":2000,"maximum":100000}})),"responses":{"400":{"description":"Invalid amount"},"401":{"description":"Invalid key"},"403":{"description":"Workspace management key required"},"503":{"description":"Revolut adapter unavailable; no order created"}}}},
+            "/v1/auto-topup":{"get":{"summary":"Read automatic top-up settings","security":workspace_secured,"responses":{"200":{"description":"Settings and card suffix"}}},"post":{"summary":"Set up, confirm, enable or disable automatic top-ups","security":workspace_secured,"responses":{"200":{"description":"Settings updated or setup token"},"409":{"description":"Payment or authorisation pending"}}}},
+            "/v1/checkout":{"get":{"tags":["Preview"],"summary":"Read a checkout order status","description":"Verify the merchant reference, amount, currency and provider order before crediting the wallet once.","security":workspace_secured,"parameters":[{"name":"order","in":"query","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Verified merchant state"},"502":{"description":"Merchant verification failed"},"404":{"description":"Unknown workspace order"},"503":{"description":"Revolut adapter unavailable"}}},"post":{"tags":["Preview"],"summary":"Create a top-up checkout","description":"Create a hosted payment order. Credit is applied only after merchant confirmation.","security":workspace_secured,"requestBody":json_request(&["credit_pence"],json!({"credit_pence":{"type":"integer","minimum":2000,"maximum":100000}})),"responses":{"200":{"description":"Hosted checkout URL and order ID"},"502":{"description":"Payment service unavailable"},"400":{"description":"Invalid amount"},"401":{"description":"Invalid key"},"403":{"description":"Workspace management key required"},"503":{"description":"Revolut adapter unavailable; no order created"}}}},
             "/v1/tools":{"get":{"tags":["Discovery"],"summary":"List hosted fixture tools","security":[],"responses":{"200":{"description":"Hosted datetime tool","content":api_json},"405":{"description":"Use GET"}}}},
             "/v1/tools/datetime":{"get":{"tags":["Discovery"],"summary":"Read hosted datetime tool schema","security":[],"responses":{"200":{"description":"Hosted datetime tool schema","content":api_json},"405":{"description":"Use GET"}}}},
             "/v1/workspace/external-users":{"get":{"tags":["Preview"],"summary":"List workspace external-user records","security":workspace_secured,"responses":{"200":{"description":"External-user records","content":api_json},"401":{"description":"Invalid key or session"},"403":{"description":"Workspace access required"}}},"post":{"tags":["Preview"],"summary":"Create a workspace external-user record","security":workspace_secured,"requestBody":json_request(&["external_id","name"],json!({"external_id":{"type":"string","maxLength":200},"name":{"type":"string","maxLength":80}})),"responses":{"201":{"description":"Record created","content":api_json},"400":{"description":"Invalid record"},"401":{"description":"Invalid key or session"},"403":{"description":"Workspace access required"},"409":{"description":"Duplicate external ID in workspace"}}}},
@@ -200,8 +203,8 @@ fn rust_openapi_document() -> Value {
         "x-channel-preview":{
             "notProduction":true,
             "frozenAcceptanceClaimed":false,
-            "implementedRouteFamilies":["account signup/login/logout with session cookies","configured model discovery","key scope and key management","synthetic fixture chat","direct text chat","client creation and listing","activity and statement exports","credits and support","datetime tool metadata","fail-closed checkout validation","account workspace lifecycle and monthly budgets","external-user records","workspace-key PKCE","SCIM user records"],
-            "notImplemented":["streaming inference","automatic fallback","OpenRouter imported catalogue serving","responses API","anthropic messages API","Revolut checkout","SCIM membership provisioning","SSO","group-to-role mapping"]
+            "implementedRouteFamilies":["account signup/login/logout with session cookies","configured model discovery","key scope and key management","synthetic fixture chat","direct text chat","client creation and listing","activity and statement exports","credits and support","datetime tool metadata","merchant checkout and automatic top-ups","batch records","workspace files","container artifacts","destination management","text Responses and Messages","presets and revisions","catalogue rankings","account workspace lifecycle and monthly budgets","external-user records","workspace-key PKCE","SCIM user records"],
+            "notImplemented":["streaming inference","automatic fallback","OpenRouter imported catalogue serving","streaming Responses","multimodal Messages","SCIM membership provisioning","SSO","group-to-role mapping"]
         }
     });
     document["paths"]["/v1/account/workspaces/{id}/budget"] = json!({
@@ -725,14 +728,6 @@ fn checkout_preflight(
         })
     } else {
         None
-    }
-}
-
-fn checkout_adapter_unavailable() -> ApiResponse {
-    ApiResponse {
-        status: 503,
-        body: json!({"error":"Card checkout provider adapter is unavailable in this Rust worker."}),
-        allow: None,
     }
 }
 
@@ -2735,7 +2730,7 @@ async fn checkout_route(
     path: &str,
 ) -> worker::Result<Option<worker::Response>> {
     use worker::*;
-    if path != "/v1/checkout" {
+    if !matches!(path, "/v1/checkout" | "/v1/auto-topup") {
         return Ok(None);
     }
     let failure = |body: Value, status| {
@@ -2845,78 +2840,9 @@ async fn checkout_route(
         response.headers_mut().set("Cache-Control", "no-store")?;
         return Ok(Some(response));
     }
-    let secret = env
-        .var("REVOLUT_SECRET")
-        .ok()
-        .map(|value| value.to_string())
-        .filter(|value| !value.is_empty());
-    let mode = env.var("REVOLUT_MODE").ok().map(|value| value.to_string());
-    let provider_keys_present = [
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "GEMINI_API_KEY",
-        "DEEPSEEK_API_KEY",
-        "MISTRAL_API_KEY",
-        "MOONSHOT_API_KEY",
-        "DASHSCOPE_API_KEY",
-        "AWS_BEARER_TOKEN_BEDROCK",
-    ]
-    .iter()
-    .any(|name| {
-        env.var(name)
-            .ok()
-            .is_some_and(|value| !value.to_string().is_empty())
-    });
-    if let Some(error) =
-        checkout_preflight(secret.is_some(), mode.as_deref(), provider_keys_present)
-    {
-        let mut response = failure(error.body, error.status)?;
-        response.headers_mut().set("Cache-Control", "no-store")?;
-        return Ok(Some(response));
-    }
-    let url = req.url()?;
-    if req.method() == Method::Get {
-        let order_id = url
-            .query_pairs()
-            .find(|(key, _)| key == "order")
-            .map(|(_, value)| value.into_owned())
-            .unwrap_or_default();
-        let order: Option<Value> = db
-            .prepare("SELECT provider_id FROM checkout_orders WHERE id=? AND agency=?")
-            .bind_refs([&D1Type::Text(&order_id), &D1Type::Text(&agency)])?
-            .first(None)
-            .await?;
-        if order
-            .as_ref()
-            .and_then(|value| value.get("provider_id"))
-            .is_none_or(Value::is_null)
-        {
-            let mut response = failure(json!({"error":"Unknown order"}), 404)?;
-            response.headers_mut().set("Cache-Control", "no-store")?;
-            return Ok(Some(response));
-        }
-        let error = checkout_adapter_unavailable();
-        let mut response = failure(error.body, error.status)?;
-        response.headers_mut().set("Cache-Control", "no-store")?;
-        return Ok(Some(response));
-    }
-    if req.method() != Method::Post {
-        let mut response = failure(json!({"error":"Use POST"}), 405)?;
-        response.headers_mut().set("Cache-Control", "no-store")?;
-        return Ok(Some(response));
-    }
-    let body: Value = req.json().await.unwrap_or(Value::Null);
-    if let Err(error) = validate_credit_pence(&body) {
-        let mut response = failure(error.body, error.status)?;
-        response.headers_mut().set("Cache-Control", "no-store")?;
-        return Ok(Some(response));
-    }
-    // A checkout URL must come from Revolut. This worker has no merchant
-    // adapter yet, so do not persist an unusable order or imply payment.
-    let error = checkout_adapter_unavailable();
-    let mut response = failure(error.body, error.status)?;
-    response.headers_mut().set("Cache-Control", "no-store")?;
-    Ok(Some(response))
+    billing::handle(req, env, &db, &agency, path)
+        .await
+        .map(Some)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -3793,6 +3719,13 @@ mod cloudflare {
     };
     use worker::*;
 
+    #[event(scheduled)]
+    async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+        if super::billing::sweep(&env).await.is_err() {
+            console_error!("Channel scheduled reconciliation failed")
+        }
+    }
+
     #[event(fetch)]
     async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
         let url = req.url()?;
@@ -4393,12 +4326,7 @@ mod tests {
 
     #[test]
     fn checkout_does_not_forge_provider_orders_or_payment_completion() {
-        let unavailable = checkout_adapter_unavailable();
-        assert_eq!(unavailable.status, 503);
-        assert_eq!(
-            unavailable.body["error"],
-            "Card checkout provider adapter is unavailable in this Rust worker."
-        );
+        assert!(checkout_preflight(false, None, false).is_some());
         assert_eq!(
             session_token_from_cookie(Some(
                 "other=x; __Host-channel=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

@@ -29,8 +29,9 @@ development only; production bindings and secrets are not configured here.
 | `GET /v1/keys` | Lists client keys and their cap/expiry/disabled metadata for an active workspace management key; rejects disabled management keys with 401 and `Cache-Control: no-store`; validates a single safe offset | Focused local HTTP checks; full frozen K2 acceptance still required |
 | `POST /v1/keys` | Creates a client key for an existing workspace client, stores an optional lifetime cap (omitted/null means uncapped), accepts either `days` or canonical future UTC `expires_at`, and returns the secret once | Focused local HTTP checks; full frozen K1/K2 acceptance still required |
 | `GET /v1/keys/{id}` | Reads a workspace-owned client key including `limit_micro_gbp` | Focused local HTTP checks; full frozen K1/K2 acceptance still required |
-| `POST /v1/checkout` | Checks workspace access, applies the existing £20–£1,000 amount validation and sandbox safety checks; returns 503 because the Rust Worker has no Revolut adapter and does not create an order | Unit checks only; full B1 HTTP/payment acceptance still required |
-| `GET /v1/checkout?order={id}` | Looks up an order within the active workspace; returns 503 for a known order because remote status cannot be verified without the Revolut adapter | Unit checks only; full B1 HTTP/payment acceptance still required |
+| POST /v1/checkout | Create a GBP merchant order for £20–£1,000 of credit and return the hosted checkout link. | Simulated merchant HTTP |
+| GET /v1/checkout?order={id} | Verify the merchant order and apply a completed payment once. | Concurrent confirmation and mismatch tests |
+| GET and POST /v1/auto-topup | Set up and confirm a merchant-authorised card, configure a threshold or disable automatic payment. | Local scheduled event tests |
 | `/v1/account/workspaces`, `/v1/account/workspaces/{id}` | Session-cookie-only list/detail/create/rename/select/reset; joined members see only assigned workspaces with their role; summaries include key count and settled spend; default workspace is fixed; duplicate names return 409 | Workspace lifecycle previously passed local Wrangler checks; member access currently has Rust unit and SQLite migration checks, not Worker HTTP verification |
 | `/v1/account/workspaces/{id}/members`, `/members/{member_agency}`, `/invitations`, `/v1/account/invitations` and `/invitations/{token}/accept` | Account-session-only member list, owner/admin role update and removal, and invitation issue/list/accept. Invitations expire after seven days, bind to the normalized account email, and use a single-use token. Roles are admin/member/billing. This preview returns the token for manual delivery and sends no email. Removing a member clears their workspace selection. | Rust unit and SQLite migration smoke checks; Worker HTTP and frozen W1 acceptance still required |
 | `/v1/account/workspaces/{id}/budget` | Session-cookie-only GET/PATCH. A per-workspace cap is stored in GBP millionths for a UTC calendar month; `null` clears it. The reservation trigger checks settled actuals in the current month and all outstanding holds (including prior-month holds), plus the candidate hold, before dispatch. GET reports cap, used, held, remaining and month, or `budget:null`. Members may read; owners/admins/billing may change it. | Rust validation/unit checks and SQLite migration smoke test; local Wrangler HTTP and frozen W1 acceptance still required |
@@ -54,9 +55,18 @@ provision members, connect SSO or map groups to roles.
 
 The key creation route uses a cryptographically random secret. Migration 0017's D1 trigger enforces caps before the existing wallet hold trigger moves funds. A fixture-only HTTP inference route exercises these hooks but makes no provider call; it is disabled unless `CHANNEL_FIXTURE_MODE=enabled` and only accepts `channel/test-fixture`. The live provider path is separate from fixture mode. Key creation accepts `client`, `limit_micro_gbp`, and either `days` or canonical future UTC `expires_at` (not both). `PATCH /v1/keys/{id}` accepts relative `days` or an absolute canonical future UTC `expires_at` within 365 days; `expires_at:null` clears expiry, and supplying both expiry fields returns 400. `POST` updates continue to accept `days`; expiry can also be changed with a boolean `disabled`. Disabled keys are rejected during Rust key introspection. Focused local HTTP checks verified absolute save/read-back, clearing, invalid/conflicting values, relative expiry and disable-only behavior. K1/K2 are not yet production/end-to-end package passes.
 
-Other Channel routes are not ported in this preview. The checkout route is
-intentionally fail-closed: it never returns a made-up checkout URL or records
-payment credit without a verified merchant result. A route must pass the
+## Billing
+
+The local Worker has no merchant credentials. The tests intercept all merchant requests.
+Use a separate isolated deployment with REVOLUT_MODE=sandbox for sandbox testing.
+Keep REVOLUT_SECRET outside the repository. Never combine sandbox funds with
+provider credentials. A merchant secret without sandbox mode permits real payments.
+
+The ten-minute schedule checks pending orders, claims eligible top-ups and
+releases uncertain inference holds after ten minutes. Inspect any payment marked
+for review before retrying. The live merchant integration remains unverified.
+
+A route must pass the
 existing frozen acceptance scenario at the HTTP boundary before it is considered
 migrated. Passing Rust unit tests alone does not count as a backlog package pass.
 

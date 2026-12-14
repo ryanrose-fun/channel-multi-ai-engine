@@ -424,7 +424,8 @@ pub(super) fn new_id(prefix: &str) -> Result<String> {
     b[8] = (b[8] & 63) | 128;
     let h = hex(&b);
     Ok(format!(
-        "{prefix}_{}-{}-{}-{}-{}",
+        "{prefix}{}{}-{}-{}-{}-{}",
+        if prefix.is_empty() { "" } else { "_" },
         &h[..8],
         &h[8..12],
         &h[12..16],
