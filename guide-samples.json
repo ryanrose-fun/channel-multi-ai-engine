@@ -1,0 +1,66 @@
+[
+  [
+    "Rust",
+    {
+      "setup": "cargo new channel-demo\ncd channel-demo\ncargo add reqwest@0.12 --features blocking,json\ncargo add serde_json",
+      "file": "src/main.rs",
+      "code": "use reqwest::blocking::Client;\nuse serde_json::{json, Value};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {\n    let key = std::env::var(\"CHANNEL_API_KEY\")?;\n    let response = Client::new()\n        .post(\"https://app.example.com/v1/chat/completions\")\n        .bearer_auth(key)\n        .json(&json!({\n            \"model\": \"gpt-5.4-mini\",\n            \"messages\": [{\"role\": \"user\", \"content\": \"What measures wind speed?\"}]\n        }))\n        .send()?;\n    let status = response.status();\n    if !status.is_success() {\n        let headers = response.headers();\n        if headers.get(\"x-should-retry\").and_then(|v| v.to_str().ok()) == Some(\"false\") {\n            eprintln!(\"Check the client statement before submitting another request.\");\n        } else if status.as_u16() == 429 {\n            if let Some(wait) = headers.get(\"retry-after\").and_then(|v| v.to_str().ok()) {\n                eprintln!(\"Retry-After: {wait}\");\n            }\n        }\n        let body = response.text()?;\n        return Err(format!(\"Channel HTTP {status}: {body}\").into());\n    }\n    let data: Value = response.json()?;\n    println!(\"{}\", data[\"choices\"][0][\"message\"][\"content\"].as_str().unwrap_or(\"\"));\n    println!(\"Receipt: {}\", data[\"channel\"]);\n    Ok(())\n}",
+      "run": "cargo run"
+    }
+  ],
+  [
+    "Python",
+    {
+      "setup": "Python 3 · standard library",
+      "file": "channel_demo.py",
+      "code": "import json\nimport os\nfrom http.client import IncompleteRead, RemoteDisconnected\nfrom urllib.error import HTTPError, URLError\nfrom urllib.request import Request, urlopen\n\npayload = {\"model\": \"gpt-5.4-mini\", \"messages\": [\n    {\"role\": \"user\", \"content\": \"What measures wind speed?\"}\n]}\nrequest = Request(\"https://app.example.com/v1/chat/completions\", data=json.dumps(payload).encode(),\n                  headers={\"User-Agent\": \"Channel-Quickstart/1.0\", \"Content-Type\": \"application/json\",\n                           \"Authorization\": \"Bearer \" + os.environ[\"CHANNEL_API_KEY\"]})\ntry:\n    with urlopen(request, timeout=90) as response:\n        data = json.load(response)\nexcept HTTPError as error:\n    if error.headers.get(\"x-should-retry\") == \"false\":\n        print(\"Check the client statement before submitting another request.\")\n    elif error.code == 429 and error.headers.get(\"Retry-After\"):\n        print(\"Retry-After:\", error.headers[\"Retry-After\"], \"seconds\")\n    raise SystemExit(f\"{error.code}: {error.read().decode()}\")\nexcept (URLError, TimeoutError, IncompleteRead, RemoteDisconnected, ConnectionResetError):\n    raise SystemExit(\"Connection interrupted. Check the client statement before resubmitting.\")\nprint(data[\"choices\"][0][\"message\"][\"content\"])\nprint(\"Receipt:\", json.dumps(data[\"channel\"]))",
+      "run": "python channel_demo.py"
+    }
+  ],
+  [
+    "C++",
+    {
+      "setup": "Install CMake, a C++17 compiler, and the cpr and nlohmann-json packages (for example via vcpkg). Configure CMake with your package manager’s toolchain.",
+      "file": "main.cpp",
+      "code": "#include <cpr/cpr.h>\n#include <nlohmann/json.hpp>\n#include <cstdlib>\n#include <iostream>\n#include <string>\n\nint main() {\n    using json = nlohmann::json;\n    const char* key = std::getenv(\"CHANNEL_API_KEY\");\n    if (!key) { std::cerr << \"Set CHANNEL_API_KEY\"; return 1; }\n    json question = {{\"role\", \"user\"}, {\"content\", \"What measures wind speed?\"}};\n    json payload = {{\"model\", \"gpt-5.4-mini\"}, {\"messages\", json::array({question})}};\n    auto response = cpr::Post(cpr::Url{\"https://app.example.com/v1/chat/completions\"},\n        cpr::Header{{\"User-Agent\", \"Channel-Quickstart/1.0\"}, {\"Authorization\", std::string(\"Bearer \") + key},\n                    {\"Content-Type\", \"application/json\"}},\n        cpr::Body{payload.dump()}, cpr::Timeout{90000});\n    if (response.status_code != 200) {\n        std::cerr << response.status_code << \" \" << response.text;\n        return 1;\n    }\n    auto data = json::parse(response.text);\n    std::cout << data.at(\"choices\").at(0).at(\"message\").at(\"content\").get<std::string>()\n              << \"\\nReceipt: \" << data.at(\"channel\").dump() << \"\\n\";\n}",
+      "build": "cmake_minimum_required(VERSION 3.20)\nproject(channel_demo LANGUAGES CXX)\nfind_package(cpr CONFIG REQUIRED)\nfind_package(nlohmann_json CONFIG REQUIRED)\nadd_executable(channel_demo main.cpp)\ntarget_compile_features(channel_demo PRIVATE cxx_std_17)\ntarget_link_libraries(channel_demo PRIVATE cpr::cpr nlohmann_json::nlohmann_json)",
+      "run": "cmake -S . -B build\ncmake --build build --config Release\n# Windows PowerShell (multi-configuration generator):\n.\\build\\Release\\channel_demo.exe\n# Linux or macOS (single-configuration generator):\n./build/channel_demo"
+    }
+  ],
+  [
+    "TypeScript SDK",
+    {
+      "setup": "With Node.js 22+ installed, run:\nnpm install -D tsx typescript @types/node\nnpm install openai",
+      "file": "demo.ts",
+      "run": "npx tsx demo.ts",
+      "code": "import OpenAI from \"openai\";\n\nasync function main() {\n  const key = process.env.CHANNEL_API_KEY;\n  if (!key) throw new Error(\"Set CHANNEL_API_KEY\");\n  const client = new OpenAI({ apiKey: key, baseURL: \"https://app.example.com/v1\", maxRetries: 0 });\n  const reply = await client.chat.completions.create({\n  \"model\": \"gpt-5.4-mini\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"What measures wind speed?\"\n    }\n  ]\n});\n  console.log(reply.choices[0].message.content);\n  console.log(\"Receipt:\", (reply as typeof reply & {channel: unknown}).channel);\n}\nmain().catch(error => { console.error(error); process.exitCode = 1; });"
+    }
+  ],
+  [
+    "TypeScript (fetch)",
+    {
+      "setup": "With Node.js 22+ installed, run:\nnpm install -D tsx typescript @types/node",
+      "file": "demo.ts",
+      "run": "npx tsx demo.ts",
+      "code": "async function main() {\n  const key = process.env.CHANNEL_API_KEY;\n  if (!key) throw new Error(\"Set CHANNEL_API_KEY\");\n  const response = await fetch(\"https://app.example.com/v1/chat/completions\", {\n    method: \"POST\",\n    headers: { Authorization: \"Bearer \" + key, \"Content-Type\": \"application/json\" },\n    body: JSON.stringify({\n  \"model\": \"gpt-5.4-mini\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"What measures wind speed?\"\n    }\n  ]\n})\n  });\n  if (!response.ok) {\n    const detail = await response.text();\n    if (response.headers.get(\"x-should-retry\") === \"false\") {\n      console.error(\"Check the client statement before submitting another request.\");\n    } else if (response.status === 429 && response.headers.has(\"retry-after\")) {\n      console.error(\"Retry-After:\", response.headers.get(\"retry-after\"));\n    }\n    throw new Error(\"Channel HTTP \" + response.status + \": \" + detail);\n  }\n  const reply = await response.json();\n  console.log(reply.choices[0].message.content, reply.channel);\n}\nmain().catch(error => { console.error(error); process.exitCode = 1; });"
+    }
+  ],
+  [
+    "cURL",
+    {
+      "setup": "Use Bash or another POSIX shell with curl 7.76+.",
+      "file": "demo.sh",
+      "run": "sh demo.sh",
+      "code": "curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 90 'https://app.example.com/v1/chat/completions' \\\n  -H \"Authorization: Bearer ${CHANNEL_API_KEY:?Set CHANNEL_API_KEY}\" \\\n  -H 'Content-Type: application/json' \\\n  --data '{\n  \"model\": \"gpt-5.4-mini\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"What measures wind speed?\"\n    }\n  ]\n}'"
+    }
+  ],
+  [
+    "Go",
+    {
+      "setup": "Install Go. This example uses the standard library.",
+      "file": "main.go",
+      "run": "go run main.go",
+      "code": "package main\n\nimport (\n    \"encoding/json\"\n    \"fmt\"\n    \"io\"\n    \"log\"\n    \"net/http\"\n    \"os\"\n    \"strings\"\n    \"time\"\n)\n\nfunc main() {\n    key := os.Getenv(\"CHANNEL_API_KEY\")\n    if key == \"\" { log.Fatal(\"Set CHANNEL_API_KEY\") }\n    req, err := http.NewRequest(\"POST\", \"https://app.example.com/v1/chat/completions\", strings.NewReader(`{\n  \"model\": \"gpt-5.4-mini\",\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"What measures wind speed?\"\n    }\n  ]\n}`))\n    if err != nil { log.Fatal(err) }\n    req.Header.Set(\"Authorization\", \"Bearer \" + key)\n    req.Header.Set(\"Content-Type\", \"application/json\")\n    client := &http.Client{\n        Timeout: 90 * time.Second,\n        CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },\n    }\n    res, err := client.Do(req)\n    if err != nil { log.Fatal(err) }\n    defer res.Body.Close()\n    body, err := io.ReadAll(res.Body)\n    if err != nil { log.Fatal(err) }\n    if res.StatusCode != http.StatusOK { log.Fatalf(\"%s: %s\", res.Status, body) }\n    var reply struct {\n        Choices []struct { Message struct { Content string } }\n        Channel struct {\n            Request string\n            MicroGBP *int64 `json:\"micro_gbp\"`\n        }\n    }\n    if err := json.Unmarshal(body, &reply); err != nil { log.Fatal(err) }\n    if len(reply.Choices) == 0 || reply.Channel.Request == \"\" || reply.Channel.MicroGBP == nil {\n        log.Fatal(\"Incomplete Channel response. Check the client statement before resubmitting.\")\n    }\n    fmt.Println(reply.Choices[0].Message.Content)\n    fmt.Printf(\"Request %s, charge %d micro-GBP\\n\", reply.Channel.Request, *reply.Channel.MicroGBP)\n}"
+    }
+  ]
+]

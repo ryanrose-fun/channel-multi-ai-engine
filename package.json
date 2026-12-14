@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "bench": "node bench.mjs",
-    "docs:build": "node build-docs-text.mjs && node build-docs-index.mjs"
+    "docs:build": "cargo run --locked --manifest-path channel-tools/Cargo.toml --bin docs && cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site"
   },
   "devDependencies": {
     "miniflare": "5.20261019.2-beta"

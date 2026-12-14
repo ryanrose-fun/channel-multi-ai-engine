@@ -53,3 +53,6 @@ cloudflare-public/hosting-*.png
 cloudflare-public/hosting-stack.png
 cloudflare-public/still.png
 cloudflare-public/carousel/
+
+# Generated browser WebAssembly and wasm-bindgen runtime
+/cloudflare-public/wasm/

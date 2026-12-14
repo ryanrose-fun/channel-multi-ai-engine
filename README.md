@@ -41,9 +41,24 @@ environment. The Rust preview has separate setup and coverage notes in
 
 ## Documentation
 
-The published documentation source is in `cloudflare-public/docs/`. The
-`build-docs-text.mjs` and `build-docs-index.mjs` scripts rebuild the text and
-section indexes from those pages.
+The guides live in `cloudflare-public/docs/`. The Rust index generator and
+browser client share the seven quickstart examples in `guide-samples.json`.
+Install Rust, the WebAssembly target and the matching wasm-bindgen CLI.
+Run these commands from the repository root before serving the site.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo run --locked --manifest-path channel-tools/Cargo.toml --bin docs
+cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site
+```
+
+The first build command regenerates both text indexes. Append `-- --check`
+to verify them without writing. The site command builds the documentation
+controls and section search from `channel-web` and generates WebAssembly
+and its JavaScript loader in `cloudflare-public/wasm/`. Include this directory
+when publishing. Serve the site over HTTP with the `application/wasm` MIME
+type. Set `WASM_BINDGEN` to the CLI executable if it is outside PATH.
 
 ## Third-party notices
 
