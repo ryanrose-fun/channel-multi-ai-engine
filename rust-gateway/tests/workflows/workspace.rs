@@ -1,4 +1,6 @@
 use super::{Digest, Sha256, Value, Worker, json};
+#[path = "inference.rs"]
+mod inference;
 fn digest(data: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(data))
 }

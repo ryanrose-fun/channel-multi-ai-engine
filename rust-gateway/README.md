@@ -88,8 +88,7 @@ migrated. Passing Rust unit tests alone does not count as a backlog package pass
 
 ## Offline Worker integration tests
 
-Run `worker-build --release` from `rust-gateway`. From the repository root run
-`node rust-gateway/tests/worker.cjs` with Miniflare 5.20261019.2-beta installed
+Run `worker-build --release` from `rust-gateway`. Install Miniflare 5.20261019.2-beta
 or set `CHANNEL_MINIFLARE` to its absolute module directory. The harness creates
 a disposable D1 database, applies the migrations and intercepts outbound requests.
 It uses synthetic keys and provider responses. No live credentials are needed.
@@ -132,7 +131,6 @@ and simulated upstream providers.
 
 ```powershell
 worker-build --dev
-node tests/worker.cjs
 cargo test --locked --test workflows -- --ignored
 ```
 

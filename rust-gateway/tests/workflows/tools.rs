@@ -877,6 +877,9 @@ fn early_delivery_usage_and_cancellation() {
         if !cancel {
             let text = tail.as_str().unwrap();
             assert_eq!(text.contains("\"usage\""), usage.unwrap_or(true));
+            if usage.unwrap_or(true) {
+                assert!(text.contains("\"prompt_tokens\":20"));
+            }
             assert!(
                 text.contains(id) && text.ends_with("data: [DONE]\n\n"),
                 "{text}"

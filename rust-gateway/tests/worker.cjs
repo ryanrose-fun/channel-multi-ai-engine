@@ -3,7 +3,6 @@ const {readFileSync,readdirSync}=require('node:fs');
 process.chdir(require('node:path').resolve(__dirname,'../..'));
 const assert=require('node:assert/strict');
 const digest=k=>require('node:crypto').createHash('sha256').update(k).digest('hex');
-const key='ch_'+'a'.repeat(64);
 const orders=new Map();
 let payments=0;
 let demand=false,openaiStatus=200,rejectClock=false;
@@ -156,7 +155,6 @@ for(const f of readdirSync('migrations').filter(n=>n.endsWith('.sql')).sort()){
 }
 // Line-delimited transport for the Rust integration tests. Only the test
 // process can submit fixture operations, never a deployed HTTP client.
-if(process.argv.includes('--bridge')){
  const lines=require('node:readline').createInterface({input:process.stdin});
  let reader,deadline;
  for await(const line of lines){
@@ -183,9 +181,13 @@ if(process.argv.includes('--bridge')){
    continue;
   }
   const {sql,args=[],path,method,headers,body,ticks,order,patch,provider,script,stream}=message;
-  if(stream==='open'){
+  if(stream==='cancelImmediately'){
+   const r=await mf.dispatchFetch('https://local.test'+path,{method,headers,body:JSON.stringify(body)});
+   await r.body.cancel();
+   console.log(JSON.stringify({status:r.status,headers:Object.fromEntries(r.headers)}));
+  }else if(stream==='open'){
    pauseStream=true;
-   deadline=setTimeout(()=>{console.error('Stream fixture timed out');process.exit(1)},10000);
+   deadline=setTimeout(()=>{console.error('Stream fixture timed out');process.exit(1)},5000);
    const r=await mf.dispatchFetch('https://local.test'+path,{method,headers,body:JSON.stringify(body)});
    reader=r.body.getReader();
    let text='';
@@ -212,6 +214,8 @@ if(process.argv.includes('--bridge')){
    scripted=script;
   }else if(provider){
    fixturePort=provider.port;
+   demand=provider.demand??false;
+   rejectClock=provider.rejectClock??false;
    openaiStatus=provider.status??200;
    interrupt=provider.interrupt??false;
    console.log(JSON.stringify(calls.splice(0)));
@@ -234,214 +238,5 @@ if(process.argv.includes('--bridge')){
    console.log(JSON.stringify({status:r.status,headers:resultHeaders,text:await r.text()}));
   }
  }
- return;
-}
-await db.prepare("INSERT INTO wallets(agency,available) VALUES('work',40050000)").run();
-await db.prepare("INSERT INTO channel_keys(digest,agency) VALUES(?,'work')").bind(digest(key)).run();
-async function call(path,body,token=key,status=200,headers={},method=body?'POST':'GET'){
- const res=await mf.dispatchFetch('https://local.test/v1/'+path,{method,body:JSON.stringify(body),headers:{authorization:'Bearer '+token,'Content-Type':'application/json',...headers}});
- const text=await res.text();console.log(path,res.status);assert.equal(res.status,status,text.slice(0,260));return path.includes('csv')||status===204?text:JSON.parse(text)
-}
-const client=await call('clients',{name:'demo'},key,201);
-const body={model:'gpt-5.4-mini',messages:[{role:'user',content:'test'}]};
-const balance=async()=> (await call('credits')).available_micro_gbp;
-const service=await mf.getWorker('test');
-const tick=()=>service.scheduled({cron:'* * * * *',scheduledTime:Date.now()});
-{
- const schema={type:'object',additionalProperties:false,required:['quantity'],properties:{quantity:{type:'integer'}}};
- const task={model:body.model,input:'{"quantity":5}',schema};
- const oldBalance=await balance();
- calls.length=0;
- await call('extractions',task,key,403);
- await call('extractions',{...task,schema:{...schema,required:['missing']}},client.key,400);
- await call('extractions',{...task,provider:[]},client.key,400);
- assert.deepEqual(calls,[]);
- const extracted=await call('extractions',task,client.key);
- assert.equal(extracted.output.quantity,5);
- assert.equal(extracted.usage.total_tokens,24);
- assert.equal(extracted.usage.prompt_tokens_details.cached_tokens,0);
- assert.equal(extracted.channel.micro_gbp,26);
- for(const input of ['bad','{"quantity":3.5}','{"quantity":5,"extra":true}']){
-   const res=await mf.dispatchFetch('https://local.test/v1/extractions',{method:'POST',body:JSON.stringify({...task,input}),headers:{authorization:'Bearer '+client.key,'Content-Type':'application/json'}});
-   assert.equal(res.status,502);
-   assert.equal(res.headers.get('x-should-retry'),'false');
-   const data=await res.json();
-   assert.equal(data.channel.micro_gbp,26);
-   assert.equal(data.channel.request,res.headers.get('x-channel-request-id'));
- }
- assert.equal(await balance(),oldBalance-4*26);
-}
-const multi={messages:body.messages,models:[body.model,'gemini-3.1-flash-lite']};
-const settings={model:'channel/auto',locked:true,sort:'',cost_tier:'low',allowed_models:['google/*'],excluded_models:[]};
-calls.length=0;
-await call('routing/settings',settings,client.key,403);
-await call('routing/settings',settings);
-assert.equal((await call('routing/settings')).settings.locked,true);
-const preview=(payload,code=200)=>call('routing/preview',payload,client.key,code);
-const fn={type:'function',function:{name:'lookup',parameters:{type:'object',properties:{item:{type:'string'}}}}};
-const toolBody={...body,model:'claude-haiku-4-5-20251001',tools:[fn],tool_choice:{type:'function',function:{name:'lookup'}},parallel_tool_calls:false};
-assert.deepEqual((await preview({...multi,tools:[fn]})).routes.map(r=>r.provider),['openai']);
-await preview({...toolBody,tools:[fn,fn]},400);
-await preview({...toolBody,temperature:0.2,top_p:0.4},400);
-await preview({...body,messages:[{role:'user',content:[{type:'image_url',image_url:{url:'https://example.test/img'}},{type:'text',text:'question'}]}]},400);
-const compressed=await preview({...body,messages:[{role:'user',content:'£'.repeat(3000)}],plugins:[{id:'context-compression'}]});
-assert.equal(compressed.original_message_bytes,6000);
-assert.ok(compressed.forwarded_message_bytes<=4096);
-assert.deepEqual(compressed.retained_message_indices,[0]);
-assert.deepEqual(calls,[]);
-const firstTool=await call('chat/completions',toolBody,client.key);
-assert.equal(firstTool.choices[0].finish_reason,'tool_calls');
-const history=[...body.messages,firstTool.choices[0].message];
-calls.length=0;
-const beforeInvalid=await balance();
-const missing=await call('chat/completions',{model:toolBody.model,messages:history},client.key,400);
-assert.deepEqual(missing.missing_tool_call_ids,['x']);
-assert.equal(await balance(),beforeInvalid);
-assert.deepEqual(calls,[]);
-const secondTool=await call('chat/completions',{model:toolBody.model,messages:[...history,{role:'tool',tool_call_id:'x',content:'ok'}]},client.key);
-assert.equal(secondTool.choices[0].message.content,'received');
-calls.length=0;
-const clockBody={...body,tools:[{type:'openrouter:datetime',parameters:{timezone:'Asia/Kathmandu'}}]};
-const clockPlan=await preview(clockBody);
-assert.equal(clockPlan.hosted_tool.max_billable_model_calls,2);
-assert.equal((await preview({...clockBody,tool_choice:'none'})).hosted_tool.max_billable_model_calls,1);
-await preview({...clockBody,stream:true},400);
-await preview({...body,tools:[{type:'openrouter:datetime',parameters:{timezone:'Invalid/Place'}}]},400);
-assert.deepEqual(calls,[]);
-const beforeClock=await balance();
-const clockAnswer=await call('chat/completions',clockBody,client.key);
-assert.equal(clockAnswer.choices[0].message.content,'clock received');
-assert.equal(clockAnswer.tool_receipts.length,2);
-assert.notEqual(clockAnswer.tool_receipts[0].request,clockAnswer.tool_receipts[1].request);
-assert.equal(await balance(),beforeClock-clockAnswer.tool_receipts.reduce((n,r)=>n+r.micro_gbp,0));
-const clockResponses=await call('responses',{model:body.model,input:'hi',tools:clockBody.tools},client.key);
-assert.equal(clockResponses.tool_receipts.length,2);
-assert.equal(clockResponses.output[0].content[0].text,'clock received');
-calls.length=0;
-rejectClock=true;
-const beforeReject=await balance();
-const rejected=await call('chat/completions',clockBody,client.key,429);
-assert.equal(rejected.failed_stage,'datetime_followup');
-assert.equal(rejected.billing_status,'released');
-assert.equal(rejected.tool_receipts.length,1);
-assert.equal(await balance(),beforeReject-rejected.tool_receipts[0].micro_gbp);
-rejectClock=false;
-calls.length=0;
-const automatic=await preview({messages:body.messages});
-assert.equal(automatic.routes[0].provider,'google');
-assert.ok(automatic.routing_decision.price_comparison[0].estimated_cost_usd_nano>0);
-await preview({...body,model:'channel/auto',plugins:[{id:'auto-router'}]},400);
-await preview({...multi,provider:{zdr:true}},400);
-await preview({...multi,provider:{max_price:{prompt:0}}},400);
-assert.equal((await preview({...multi,provider:{order:['google']}})).routes[0].provider,'google');
-assert.equal((await preview({...multi,provider:{allow_fallbacks:false}})).routes.length,1);
-await call('messages/preview',{...body,max_tokens:8},client.key);
-await call('responses/preview',{input:'test',models:multi.models},client.key);
-assert.deepEqual(calls,[]);
-openaiStatus=429;
-const before=await balance();
-const alternate=await call('chat/completions',multi,client.key,200,{'X-Channel-Metadata':'enabled'});
-assert.equal(alternate.channel.provider,'google');
-assert.equal(alternate.channel.routing_decision.max_provider_attempts,2);
-assert.equal(alternate.channel.attempts[0].retry_after_seconds,7);
-assert.deepEqual(alternate.channel.attempts.map(a=>a.outcome),['unavailable','served']);
-assert.equal(await balance(),before-alternate.channel.micro_gbp);
-assert.deepEqual(calls,['api.frankfurter.dev','api.openai.com','generativelanguage.googleapis.com']);
-calls.length=0;
-const limited=await call('chat/completions',{...multi,provider:{allow_fallbacks:false}},client.key,429);
-assert.equal(limited.code,'provider_rate_limited');
-assert.deepEqual(calls,['api.frankfurter.dev','api.openai.com']);
-calls.length=0;
-demand=true;
-const busy=await call('chat/completions',multi,client.key,503,{'X-OpenRouter-Title':' Channel test ','X-Title':'fallback'});
-assert.equal(busy.code,'model_high_demand');
-assert.equal(busy.billing_status,'released');
-assert.deepEqual(busy.attempts.map(a=>a.retry_after_seconds),[7,15]);
-assert.equal((await db.prepare('SELECT title FROM request_apps WHERE request=?').bind(busy.request).first()).title,'Channel test');
-assert.equal(await balance(),before-alternate.channel.micro_gbp);
-demand=false;
-calls.length=0;
-openaiStatus=500;
-const pending=await call('chat/completions',multi,client.key,502);
-assert.equal(pending.billing_status,'pending');
-assert.equal(pending.attempts.at(-1).outcome,'uncertain');
-assert.deepEqual(calls,['api.frankfurter.dev','api.openai.com']);
-await db.prepare("UPDATE reservations SET recorded_at=datetime('now','-11 minutes') WHERE request=?").bind(pending.request).run();
-await tick();
-assert.equal(await balance(),before-alternate.channel.micro_gbp);
-openaiStatus=200;
-const stream=async(path,payload)=>{
- const res=await mf.dispatchFetch('https://local.test/v1/'+path,{method:'POST',body:JSON.stringify({...payload,stream:true}),headers:{authorization:'Bearer '+client.key,'Content-Type':'application/json'}});
- assert.equal(res.status,200,res.status===200?'':await res.text());
- assert.match(res.headers.get('content-type'),/^text\/event-stream/);
- assert.ok(res.headers.get('x-channel-request-id'));
- return res;
-};
-for(const model of [body.model,'claude-haiku-4-5-20251001','gemini-3.1-flash-lite']){
- const start=await balance();
- const res=await stream('chat/completions',{...body,model,stream_options:{include_usage:false}});
- const frames=(await res.text()).trim().split('\n\n');
- assert.equal(frames.pop(),'data: [DONE]');
- const chunks=frames.map(s=>JSON.parse(s.slice(6)));
- const last=chunks.pop();
- assert.equal(last.channel.request,res.headers.get('x-channel-request-id'));
- assert.equal(last.usage,undefined);
- assert.equal(chunks.map(c=>c.choices[0].delta.content).join(''),'hello world');
- assert.equal(await balance(),start-last.channel.micro_gbp);
-}
-const toolStream=await stream('responses',{model:body.model,input:'hi',tools:[{type:'function',...fn.function}]});
-const toolFrames=(await toolStream.text()).trim().split('\n\n').map(s=>JSON.parse(s.split('\ndata: ')[1]));
-assert.deepEqual(toolFrames.map(e=>e.type),['response.created','response.in_progress','response.output_item.added','response.function_call_arguments.delta','response.function_call_arguments.done','response.output_item.done','response.completed']);
-assert.equal(toolFrames.at(-1).response.output[0].arguments,'{}');
-assert.equal(toolFrames.at(-1).response.output[0].call_id,'abc');
-const responseStream=await stream('responses',{model:body.model,input:'hi'});
-const events=(await responseStream.text()).trim().split('\n\n').map(s=>JSON.parse(s.split('\ndata: ')[1]));
-assert.equal(events[0].type,'response.created');
-assert.equal(events.at(-1).type,'response.completed');
-assert.equal(events.at(-1).response.output[0].content[0].text,'hello world');
-assert.equal(events.at(-1).response.usage.total_tokens,24);
-await call('chat/completions',{...body,stream_options:{}},client.key,400);
-await call('chat/completions',{...body,stream:true,stream_options:{include_usage:1}},client.key,400);
-pauseStream=true;
-let timeout;
-try{
- await Promise.race([(async()=>{
-   const live=await stream('chat/completions',body);
-   const reader=live.body.getReader();
-   const decoder=new TextDecoder();
-   let first='';
-   while(!first.includes('\n\n')){
-     const part=await reader.read();
-     assert.ok(!part.done);
-     first+=decoder.decode(part.value,{stream:true});
-   }
-   assert.match(first,/hello/);
-   assert.equal(await db.prepare('SELECT actual FROM settlements WHERE request=?').bind(live.headers.get('x-channel-request-id')).first(),null);
-   releaseStream();releaseStream=null;
-   let rest='';
-   for(;;){const part=await reader.read();if(part.done)break;rest+=decoder.decode(part.value,{stream:true})}
-   assert.match(rest,/"prompt_tokens":20/);
-   assert.match(rest,/\[DONE\]/);
- })(),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('No early SSE chunk')),5000)})]);
-}finally{clearTimeout(timeout);releaseStream?.();pauseStream=false}
-const cancelled=await stream('chat/completions',body);
-await cancelled.body.cancel();
-const settled=async()=>db.prepare('SELECT actual FROM settlements WHERE request=?').bind(cancelled.headers.get('x-channel-request-id')).first();
-for(let i=0;i<50&&!await settled();i++)await new Promise(r=>setTimeout(r,20));
-assert.equal((await settled()).actual,26);
-interrupt=true;
-const broken=await stream('chat/completions',body);
-assert.match(await broken.text(),/"billing_status":"pending"/);
-assert.equal(await db.prepare('SELECT actual FROM settlements WHERE request=?').bind(broken.headers.get('x-channel-request-id')).first(),null);
-const brokenId=broken.headers.get('x-channel-request-id');
-await tick();
-assert.equal(await db.prepare('SELECT actual FROM settlements WHERE request=?').bind(brokenId).first(),null);
-const heldBalance=await balance();
-const {maximum}=await db.prepare('SELECT maximum FROM reservations WHERE request=?').bind(brokenId).first();
-await db.prepare("UPDATE reservations SET recorded_at=datetime('now','-11 minutes') WHERE request=?").bind(brokenId).run();
-await Promise.all([tick(),tick()]);
-assert.equal(await balance(),heldBalance+maximum);
-assert.equal((await db.prepare('SELECT actual FROM settlements WHERE request=?').bind(brokenId).first()).actual,0);
-console.log('PASS streams, cancellation settlement and incomplete hold');
 }finally{await mf.dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1})

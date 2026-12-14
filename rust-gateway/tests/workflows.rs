@@ -22,7 +22,7 @@ impl Worker {
                     .parent()
                     .unwrap(),
             )
-            .args(["rust-gateway/tests/worker.cjs", "--bridge"])
+            .arg("rust-gateway/tests/worker.cjs")
             .args(options)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
