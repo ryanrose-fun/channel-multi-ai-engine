@@ -71,6 +71,13 @@ integration test runs all eight checks locally using fixture data.
 
 ## Documentation
 
+To test the Python examples with the real OpenAI SDK, install the SDK in
+your Python environment and run
+`cargo test --locked --manifest-path app/Cargo.toml --test docs_sdk -- --ignored`.
+Set `PYTHON` if the interpreter is not on PATH as `python`. The Rust test uses
+a loopback server and synthetic credentials for streaming, interrupted responses,
+connection loss and embedding batches.
+
 The guides live in `cloudflare-public/docs/`. The Rust index generator and
 browser client share the seven quickstart examples in `guide-samples.json`.
 Install Rust, the WebAssembly target and the matching wasm-bindgen CLI.
