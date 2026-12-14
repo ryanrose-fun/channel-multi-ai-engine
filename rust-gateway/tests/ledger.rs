@@ -134,3 +134,18 @@ fn route_policy_intersects_workspace_key_and_network() {
         .unwrap();
     assert!(!allowed());
 }
+
+#[test]
+fn spent_identity_trial_cannot_be_reserved_twice() {
+    let db = database();
+    db.execute_batch(
+        "INSERT INTO wallets(agency) VALUES('a');
+ INSERT INTO oauth_identities VALUES('google','g','a'),('github','h','a');
+ INSERT INTO clients VALUES('a','trial');
+ INSERT INTO reservations(request,agency,client,maximum) VALUES('one','a','trial',250000);
+ INSERT INTO settlements(request,actual) VALUES('one',250000);",
+    )
+    .unwrap();
+    let err=db.execute("INSERT INTO reservations(request,agency,client,maximum) VALUES('two','a','trial',10000)",[]).unwrap_err();
+    assert!(err.to_string().contains("insufficient credit"));
+}

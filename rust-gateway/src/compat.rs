@@ -227,6 +227,42 @@ pub fn reply(path: &str, status: u16, mut v: Value, limit: Option<u64>, now: u64
 }
 
 #[test]
+fn interrupted_tool_calls_preserve_billing_and_incomplete_status() {
+    for (finish, stop, reason) in [
+        ("length", "max_tokens", "max_output_tokens"),
+        ("content_filter", "refusal", "content_filter"),
+    ] {
+        let channel = json!({"request":"interrupted-test","micro_gbp":12});
+        let calls: Vec<_> = ["{}", r#"{"sku":"#]
+            .iter()
+            .enumerate()
+            .map(|(i, args)| {
+                json!({
+                    "id":format!("call{i}"),"function":{"name":"price","arguments":args}
+                })
+            })
+            .collect();
+        let mut v = json!({"model":"fixture","channel":channel,"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14,"prompt_tokens_details":{"cached_tokens":0}},
+            "choices":[{"finish_reason":finish,"message":{"tool_calls":calls}}]});
+        let partial = reply("/v1/responses", 200, v.clone(), Some(4), 0);
+        assert_eq!(partial["status"], "incomplete");
+        assert_eq!(partial["incomplete_details"]["reason"], reason);
+        let items = partial["output"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|item| item["status"] == "incomplete"));
+        v["choices"][0]["message"]["content"] = json!("Partial answer");
+        let msg = reply("/v1/messages", 200, v, None, 0);
+        assert_eq!(msg["stop_reason"], stop);
+        assert_eq!(
+            msg["content"],
+            json!([{"type":"text","text":"Partial answer"}])
+        );
+        assert_eq!(msg["channel"], channel);
+        assert_eq!(msg["usage"]["output_tokens"], 4);
+    }
+}
+
+#[test]
 fn replay() {
     let p = "/v1/responses";
     let v = json!({"choices":[{"finish_reason":"length","message":{"content":"ok"}}],"channel":{"request":"r"},"usage":{"prompt_tokens":3,"completion_tokens":4}});

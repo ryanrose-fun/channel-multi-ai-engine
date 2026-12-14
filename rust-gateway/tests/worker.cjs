@@ -31,7 +31,8 @@ const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/ind
    return Response.json([{primary:false,verified:true,email:'ignore@example.invalid'},{primary:true,verified,email:oauthEmail}]);
  }
  if(u.hostname==='api.openai.com'&&openaiStatus!==200)return Response.json({error:{message:'synthetic'}},{status:openaiStatus,headers:{'Retry-After':'7'}});
- if(u.hostname==='merchant.revolut.com'){
+ if(['merchant.revolut.com','sandbox-merchant.revolut.com'].includes(u.hostname)){
+   assert.equal(u.hostname,worker.bindings.REVOLUT_MODE==='sandbox'?'sandbox-merchant.revolut.com':'merchant.revolut.com');
    assert.equal(req.headers.get('Authorization'),'Bearer test');
    if(u.pathname==='/api/customers')return Response.json({id:'customer'});
    if(u.pathname==='/api/customers/customer/payment-methods')return Response.json([{id:'card',type:'card',saved_for:'merchant',last_four:'1234'}]);
@@ -122,12 +123,38 @@ const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/ind
  return new Response(null,{status:403})
 }};
 (async()=>{
+if(process.argv.includes('--sandbox')){
+ worker.bindings.REVOLUT_MODE='sandbox';
+ for(const k of ['OPENAI_API_KEY','GEMINI_API_KEY','ANTHROPIC_API_KEY'])if(!process.argv.includes(k))delete worker.bindings[k];
+}
 const mf=new Miniflare(convertV4MiniflareOptions({workers:[worker]}));
 try{
 const db=await mf.getD1Database('DB');
 for(const f of readdirSync('migrations').filter(n=>n.endsWith('.sql')).sort()){
  const sql=readFileSync('migrations/'+f,'utf8').replace(/^--.*$/gm,'');
  for(const part of sql.match(/CREATE TRIGGER[\s\S]*?^END;|(?:PRAGMA|CREATE|ALTER|DROP|INSERT|UPDATE)[\s\S]*?;/gm)||[])await db.prepare(part).run();
+}
+// Line-delimited transport for the Rust integration tests. Only the test
+// process can submit fixture operations, never a deployed HTTP client.
+if(process.argv.includes('--bridge')){
+ const lines=require('node:readline').createInterface({input:process.stdin});
+ for await(const line of lines){
+  const {sql,args=[],path,method,headers,body,ticks,order,patch}=JSON.parse(line);
+  if(ticks){
+   const service=await mf.getWorker('test');
+   await Promise.all(Array.from({length:ticks},()=>service.scheduled({cron:'* * * * *',scheduledTime:Date.now()})));
+   console.log(JSON.stringify({payments}));
+  }else if(order){
+   console.log(JSON.stringify(Object.assign(orders.get(order),patch)));
+  }else if(sql){
+   const stmt=db.prepare(sql);
+   console.log(JSON.stringify((await (args.length?stmt.bind(...args):stmt).all()).results));
+  }else{
+   const r=await mf.dispatchFetch('https://local.test'+path,{method,headers,body:JSON.stringify(body)});
+   console.log(JSON.stringify({status:r.status,headers:Object.fromEntries(r.headers),text:await r.text()}));
+  }
+ }
+ return;
 }
 await db.prepare("INSERT INTO wallets(agency,available) VALUES('work',50000)").run();
 await db.prepare("INSERT INTO channel_keys(digest,agency) VALUES(?,'work')").bind(digest(key)).run();

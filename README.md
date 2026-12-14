@@ -47,7 +47,7 @@ npm install
 npx wrangler dev --config wrangler.gateway.json
 ```
 
-The root `test-*.mjs` and `workflow-*.mjs` files are scenario scripts. Inspect
+The root `test-*.mjs` files are scenario scripts. Inspect
 each script's setup before running it; some expect a local service and fixture
 environment. The Rust Worker has separate setup and coverage notes in
 [`rust-gateway/README.md`](rust-gateway/README.md).

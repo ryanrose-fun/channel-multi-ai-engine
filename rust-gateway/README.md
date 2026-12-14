@@ -93,6 +93,10 @@ Run `worker-build --release` from `rust-gateway`. From the repository root run
 or set `CHANNEL_MINIFLARE` to its absolute module directory. The harness creates
 a disposable D1 database, applies the migrations and intercepts outbound requests.
 It uses synthetic keys and provider responses. No live credentials are needed.
+With the same build and Miniflare installation, run the Rust HTTP workflows
+from the repository root with
+`cargo test --manifest-path rust-gateway/Cargo.toml --test workflows -- --ignored`.
+These require the compiled Worker so Cargo skips them during native-only runs.
 
 ## Routing
 
