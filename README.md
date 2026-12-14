@@ -56,11 +56,21 @@ cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site
 ```
 
 The first build command regenerates both text indexes. Append `-- --check`
-to verify them without writing. The site command builds the documentation
-controls and section search from `channel-web` and generates WebAssembly
+to verify them without writing. The site command builds the homepage,
+catalogue, pricing and documentation controls from `channel-web` and generates WebAssembly
 and its JavaScript loader in `cloudflare-public/wasm/`. Include this directory
 when publishing. Serve the site over HTTP with the `application/wasm` MIME
 type. Set `WASM_BINDGEN` to the CLI executable if it is outside PATH.
+
+The current homepage uses the fibre animation. For a page using the
+alternative interactive globe, set `CHANNEL_WEB_GLOBE=1` in the build
+environment before running the site command. Include a sized canvas with
+ID `earth` and a focusable control with ID `orbit` in the globe container.
+Load `/wasm/channel.js` as a module. The globe supports pointer drag, arrow
+keys and Home to reset. It uses WebGL with a Canvas 2D fallback. Land samples
+in `channel-web/src/globe/land.csv` are derived from public domain Natural
+Earth data. Run `cargo test --manifest-path channel-web/Cargo.toml --all-features`
+to include its mesh, projection and motion tests.
 
 ## Third-party notices
 

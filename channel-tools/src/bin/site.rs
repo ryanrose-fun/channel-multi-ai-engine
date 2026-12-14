@@ -3,16 +3,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let client = root.join("channel-web");
     let out = root.join("cloudflare-public/wasm");
-    let status = Command::new(env!("CARGO"))
-        .current_dir(&client)
-        .args([
-            "build",
-            "--locked",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--release",
-        ])
-        .status()?;
+    let mut cargo = Command::new(env!("CARGO"));
+    cargo.current_dir(&client).args([
+        "build",
+        "--locked",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--release",
+    ]);
+    if env::var("CHANNEL_WEB_GLOBE").as_deref() == Ok("1") {
+        cargo.args(["--features", "globe"]);
+    }
+    let status = cargo.status()?;
     if !status.success() {
         return Err("WebAssembly build failed".into());
     }

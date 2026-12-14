@@ -7,6 +7,9 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+globe = ["web-sys/WebGlRenderingContext","web-sys/WebGlBuffer","web-sys/CanvasRenderingContext2d","web-sys/CanvasGradient","web-sys/Path2d","web-sys/ImageData","web-sys/ResizeObserver"]
+
 [dependencies]
 futures-util = "0.3"
 js-sys = "0.3"

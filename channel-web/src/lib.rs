@@ -478,6 +478,8 @@ fn setup_code() {
 }
 mod catalogue;
 mod detail;
+#[cfg(feature = "globe")]
+mod globe;
 mod home;
 mod navigation;
 mod plans;
@@ -485,6 +487,10 @@ mod rim;
 mod stages;
 #[wasm_bindgen(start)]
 pub fn start() {
+    #[cfg(feature = "globe")]
+    if doc().get_element_by_id("earth").is_some() {
+        globe::start();
+    }
     let site = doc().get_element_by_id("main-nav").is_some();
     if site {
         navigation::start();
@@ -504,6 +510,10 @@ pub fn start() {
         rim::start();
     }
     if site {
+        return;
+    }
+    #[cfg(feature = "globe")]
+    if doc().get_element_by_id("earth").is_some() {
         return;
     }
     setup_nav();
