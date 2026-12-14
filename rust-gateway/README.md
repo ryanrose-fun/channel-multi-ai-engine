@@ -61,8 +61,9 @@ single-use invitations and role-aware removal. Role gates are owner/admin for
 membership and external-user writes, owner/admin/billing for budgets and
 checkout, and read-only for ordinary members. The budget and membership SQLite
 migration smoke tests are not Worker HTTP evidence. Passing unit or migration
-checks does not mark W1 complete; the unchanged `accept-W1.mjs` still needs to
-pass against the Rust Worker at the HTTP/D1 boundary.
+checks alone does not establish full W1 coverage. The local Worker suite
+checks workspace isolation, renaming and inherited privacy restrictions.
+Full invitation, removal and budget workflows still require end-to-end review.
 
 A1 and A2 are also partial. The Rust PKCE and SCIM routes passed focused local
 HTTP checks, but no frozen Rust acceptance is claimed. PKCE does not implement
@@ -129,16 +130,28 @@ Send a client bearer key, a model ID from /v1/models/user and alternating text m
 
 ## Checks
 
-From the repository root, run the local Worker tests after
-building the WebAssembly module. These commands use local D1 and R2 fixtures
+From the repository root, build the adapter and Worker and run both test
+suites. These commands use local D1 and R2 fixtures
 and simulated upstream providers.
 
 ```powershell
 npm install
 npm run fixtures:build
 cd rust-gateway
+cargo test --locked
 worker-build --dev
 cargo test --locked --test workflows -- --ignored
+```
+
+If Miniflare is already installed and npm is unavailable, set
+`CHANNEL_MINIFLARE` to its absolute module directory. Replace the two npm
+commands above with the following commands from the repository root.
+
+```powershell
+cd channel-fixtures
+cargo build --locked --target wasm32-unknown-unknown
+wasm-bindgen --target nodejs --out-dir dist target/wasm32-unknown-unknown/debug/channel_fixtures.wasm
+cd ..
 ```
 
 The dashboard fallback drill uses a signed-in owner session and a client key

@@ -13,6 +13,13 @@ inference endpoints, tools, usage records and workspace controls.
 - A Rust public catalogue Worker in `channel-site/`. The site build uses
   `worker-build` and the browser WebAssembly toolchain described below.
 - A Rust workspace dashboard and public site client compiled to WebAssembly.
+- A Rust test adapter in `channel-fixtures/` that runs the compiled gateway in
+  Miniflare with disposable databases and simulated providers.
+
+The browser and Worker builds generate JavaScript bindings for WebAssembly.
+Node hosts the local Worker tests. HTML, CSS, graphics shaders and SQL
+migrations remain in their native formats. The documentation includes code
+samples for developers using other languages.
 
 The feature list is aspirational in places. Read the docs and tests for the
 current contract; a route or page existing does not mean the feature is
@@ -51,8 +58,10 @@ Run `npm run bench` for five bursts of 40 concurrent reservations against a
 local D1 database. The benchmark uses a separate build with the `ledger-bench`
 feature. Keep that feature off for production builds.
 
-The Rust Worker has separate setup and coverage notes in
+For offline gateway checks, see the build commands and coverage notes in
 [`rust-gateway/README.md`](rust-gateway/README.md).
+Run both the native Rust tests and the Worker workflows. The native test run
+skips workflows that require the built Worker and Miniflare.
 
 ## Public release checks
 
