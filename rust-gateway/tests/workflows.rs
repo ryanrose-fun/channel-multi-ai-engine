@@ -1024,3 +1024,92 @@ mod previews;
 
 #[path = "workflows/providers.rs"]
 mod providers;
+
+#[cfg(feature = "ledger-bench")]
+#[test]
+#[ignore = "requires build-bench and local Miniflare"]
+fn ledger_burst() {
+    let mut w = Worker::configured(&["--ledger-bench"]);
+    let rejected = |w: &mut Worker, sql: &str, args: Value, expected: &str| {
+        let error = w.send(json!({"sql":sql,"args":args,"captureError":true}));
+        assert!(
+            error.as_str().is_some_and(|s| s.contains(expected)),
+            "{error}"
+        );
+    };
+    let mut times = Vec::new();
+    let headers = json!({"authorization":"Bearer fixture-only","content-type":"application/json"});
+    for (method, h, status) in [
+        ("POST", json!({}), 403),
+        ("GET", headers.clone(), 405),
+        ("POST", headers.clone(), 400),
+    ] {
+        let response = w.send(json!({"method":method,"path":"/bench","headers":h}));
+        assert_eq!(response["status"], status, "{response}");
+    }
+    for round in 0..5 {
+        let agency = format!("synthetic-bench-01234567-89ab-cdef-0123-456789abcdef-{round}");
+        w.sql("INSERT INTO wallets(agency) VALUES(?)", json!([agency]));
+        w.sql(
+            "INSERT INTO clients VALUES(?1,'a'),(?1,'b')",
+            json!([agency]),
+        );
+        let topup =
+            "INSERT INTO topups(payment,agency,credit_pence,paid_pence) VALUES(?1,?1,2000,2090)";
+        w.sql(topup, json!([agency]));
+        rejected(&mut w, topup, json!([agency]), "UNIQUE");
+        let balance = |w: &mut Worker| {
+            w.sql(
+                "SELECT available,held FROM wallets WHERE agency=?",
+                json!([agency]),
+            )
+        };
+        let calls:Vec<_>=(0..40).map(|i|json!({"path":"/bench","method":"POST","headers":headers,"body":{"agency":agency,"client":if i%2==0{"b"}else{"a"},"id":format!("{agency}-{i}")}})).collect();
+        let start = std::time::Instant::now();
+        let results = w.send(json!({"batch":calls}));
+        let elapsed = start.elapsed();
+        let mut winners = Vec::new();
+        assert_eq!(results.as_array().unwrap().len(), 40);
+        for (call, r) in calls.iter().zip(results.as_array().unwrap()) {
+            assert_eq!(r["status"], 200, "{r}");
+            let v: Value = serde_json::from_str(r["text"].as_str().unwrap()).unwrap();
+            times.push(r["elapsed"].as_f64().unwrap());
+            if v["accepted"].as_bool().unwrap() {
+                winners.push(&call["body"]);
+            }
+        }
+        assert_eq!(winners.len(), 4);
+        assert_eq!(balance(&mut w), json!([{"available":0,"held":20000000}]));
+        let settle = "INSERT INTO settlements(request,actual) VALUES(?,?)";
+        rejected(
+            &mut w,
+            settle,
+            json!([winners[0]["id"], 5000001]),
+            "exceeds reservation",
+        );
+        for row in &winners {
+            w.sql(settle, json!([row["id"], 4000000]));
+        }
+        rejected(&mut w, settle, json!([winners[0]["id"], 4000000]), "UNIQUE");
+        assert_eq!(balance(&mut w), json!([{"available":4000000,"held":0}]));
+        for client in ["a", "b"] {
+            let usage = w.sql(
+                "SELECT usage_micro_gbp FROM client_usage WHERE agency=? AND client=?",
+                json!([agency, client]),
+            );
+            let amount = winners.iter().filter(|r| r["client"] == client).count() * 4000000;
+            assert_eq!(
+                usage[0]["usage_micro_gbp"].as_u64().unwrap_or(0),
+                amount as u64
+            );
+        }
+        println!(
+            "Round {} accepted 4 and declined 36 in {elapsed:?}",
+            round + 1
+        );
+    }
+    times.sort_by(f64::total_cmp);
+    for p in [50, 95, 99] {
+        println!("p{p} {:.1} ms", times[(times.len() * p).div_ceil(100) - 1]);
+    }
+}

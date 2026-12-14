@@ -136,6 +136,10 @@ const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/ind
  return new Response(null,{status:403})
 }};
 (async()=>{
+if(process.argv.includes('--ledger-bench')){
+ for(const m of worker.modules)m.path=m.path.replace('/build/','/build-bench/');
+ worker.bindings.BENCH_KEY='fixture-only';
+}
 if(process.argv.includes('--two-providers'))delete worker.bindings.ANTHROPIC_API_KEY;
 if(process.argv.includes('--sandbox')){
  worker.bindings.REVOLUT_MODE='sandbox';
@@ -154,7 +158,17 @@ if(process.argv.includes('--bridge')){
  const lines=require('node:readline').createInterface({input:process.stdin});
  let reader,deadline;
  for await(const line of lines){
-  const {sql,args=[],path,method,headers,body,ticks,order,patch,provider,script,stream}=JSON.parse(line);
+  const message=JSON.parse(line);
+  const batch=message.batch;
+  if(batch){
+   console.log(JSON.stringify(await Promise.all(batch.map(async ({path,method,headers,body})=>{
+    const start=performance.now();
+    const r=await mf.dispatchFetch('https://local.test'+path,{method,headers,body:JSON.stringify(body)});
+    return {status:r.status,text:await r.text(),elapsed:performance.now()-start};
+   }))));
+   continue;
+  }
+  const {sql,args=[],path,method,headers,body,ticks,order,patch,provider,script,stream}=message;
   if(stream==='open'){
    pauseStream=true;
    deadline=setTimeout(()=>{console.error('Stream fixture timed out');process.exit(1)},10000);
@@ -195,7 +209,8 @@ if(process.argv.includes('--bridge')){
    console.log(JSON.stringify(Object.assign(orders.get(order),patch)));
   }else if(sql){
    const stmt=db.prepare(sql);
-   console.log(JSON.stringify((await (args.length?stmt.bind(...args):stmt).all()).results));
+   try{console.log(JSON.stringify((await (args.length?stmt.bind(...args):stmt).all()).results))}
+   catch(e){if(!message.captureError)throw e;console.log(JSON.stringify(String(e)))}
   }else{
    const r=await mf.dispatchFetch('https://local.test'+path,{method,headers,redirect:'manual',body:JSON.stringify(body)});
    if(path.startsWith('/auth/oauth/')&&path.endsWith('/start')&&r.status===303)

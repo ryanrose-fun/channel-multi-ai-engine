@@ -394,6 +394,9 @@ const RESERVE_REQUEST_SQL: &str =
     "INSERT INTO reservations(request,agency,client,maximum,key_digest) VALUES(?,?,?,?,?)";
 const SETTLE_REQUEST_SQL: &str = "INSERT INTO settlements(request,actual) VALUES(?,?)";
 
+#[cfg(all(target_arch = "wasm32", feature = "ledger-bench"))]
+mod benchmark;
+
 #[cfg(target_arch = "wasm32")]
 async fn reserve_request(
     db: &worker::D1Database,
@@ -3738,6 +3741,10 @@ mod cloudflare {
     #[event(fetch)]
     async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
         let url = req.url()?;
+        #[cfg(feature = "ledger-bench")]
+        if url.path() == "/bench" {
+            return super::benchmark::handle(&mut req, &env).await;
+        }
         let method = req.method().to_string();
         if matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE")
             && let Some(origin) = req.headers().get("Origin")?

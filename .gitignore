@@ -58,3 +58,4 @@ cloudflare-public/carousel/
 /cloudflare-public/wasm/
 /channel-site/build/
 /dashboard/wasm/
+/rust-gateway/build-bench/

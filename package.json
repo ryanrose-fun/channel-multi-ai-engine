@@ -2,7 +2,7 @@
   "name": "channel-ledger",
   "private": true,
   "scripts": {
-    "bench": "node bench.mjs",
+    "bench": "cd rust-gateway && worker-build --dev --out-dir build-bench . -- --features ledger-bench && cargo test --locked --test workflows --features ledger-bench ledger_burst -- --ignored --nocapture",
     "docs:build": "cargo run --locked --manifest-path channel-tools/Cargo.toml --bin docs && cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site"
   },
   "devDependencies": {
