@@ -13,7 +13,7 @@ import {clientKeys} from './client-keys.mjs';
 import {delegatedKeys} from './delegated-keys.mjs';
 import {batches} from './batches.mjs';
 import {createExtraction} from './extractions.mjs';
-import {openapi} from './openapi.mjs';
+import openapi from './rust-gateway/src/openapi.json' with {type:'json'};
 import {broadcastDestinations} from './broadcasts.mjs';
 import {scimUsers} from './organization-scim.mjs';
 import {workspaceFiles} from './workspace-files.mjs';
