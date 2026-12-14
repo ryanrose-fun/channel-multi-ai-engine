@@ -2759,25 +2759,30 @@ async fn fixture_chat(
         }
     };
 
-    if matches!(path, "/v1/messages/preview" | "/v1/responses/preview") {
-        return match compat::request(path.trim_end_matches("/preview"), &body) {
-            Ok(chat) => inference(ctx, req, env, path, chat).await,
-            Err(e) => exports::reply(400, json!({"error":e})).map(Some),
-        };
+    let endpoint = path.trim_end_matches("/preview");
+    if endpoint == "/v1/messages"
+        && req
+            .headers()
+            .get("anthropic-version")?
+            .is_some_and(|v| v != "2023-06-01")
+    {
+        return exports::reply(400,json!({"type":"error","error":{"type":"invalid_request_error","message":"Channel supports anthropic-version 2023-06-01"}})).map(Some);
     }
-    if matches!(path, "/v1/messages" | "/v1/responses") {
+    if matches!(endpoint, "/v1/messages" | "/v1/responses") {
         let limit = body["max_output_tokens"].as_u64();
-        let mut response = match compat::request(path, &body) {
+        let mut response = match compat::request(endpoint, &body) {
             Ok(chat) => inference(ctx, req, env, path, chat).await?.unwrap(),
             Err(e) => Response::from_json(&json!({"error":e}))?.with_status(400),
         };
-        if response.headers().get("content-type")?.as_deref() == Some("text/event-stream") {
+        if (path != endpoint && response.status_code() < 400)
+            || response.headers().get("content-type")?.as_deref() == Some("text/event-stream")
+        {
             return Ok(Some(response));
         }
         let status = response.status_code();
         let raw: Value = response.json().await?;
         let receipts = raw.get("tool_receipts").cloned();
-        let mut data = compat::reply(path, status, raw, limit, Date::now().as_millis() / 1000);
+        let mut data = compat::reply(endpoint, status, raw, limit, Date::now().as_millis() / 1000);
         if let Some(receipts) = receipts {
             data["tool_receipts"] = receipts;
         }
@@ -2787,6 +2792,9 @@ async fn fixture_chat(
         for name in ["x-channel-request-id", "retry-after", "x-should-retry"] {
             if let Some(v) = response.headers().get(name)? {
                 out.headers_mut().set(name, &v)?;
+                if endpoint == "/v1/messages" && name == "x-channel-request-id" {
+                    out.headers_mut().set("request-id", &v)?;
+                }
             }
         }
         if invalid_call {

@@ -158,7 +158,6 @@ pub async fn manage(
             m.keys()
                 .any(|k| !matches!(k.as_str(), "model" | "models" | "provider" | "max_tokens"))
         })
-        || crate::routing::select(&config, &json!({}), crate::live::now()).is_err()
         || config
             .get("max_tokens")
             .is_some_and(|n| n.as_u64().is_none_or(|v| !(1..=256).contains(&v)))
@@ -167,6 +166,9 @@ pub async fn manage(
             400,
             json!({"error":"Supply a valid slug, model routing configuration and optional max_tokens (1-256)"}),
         );
+    }
+    if let Err(reason) = crate::routing::select(&config, &json!({}), crate::live::now()) {
+        return reply(400, json!({"error":reason}));
     }
     let save = |sql: &str| {
         db.prepare(sql)

@@ -296,11 +296,26 @@ fn text_turns(turns: &mut [V], compress: bool, info: &mut V) -> Result<Vec<usize
     Ok(kept)
 }
 pub fn prepare(body: &V) -> Result<Prepared> {
+    if !body["functions"].is_null() || !body["function_call"].is_null() {
+        return Err(error(
+            "Use tools and tool_choice for client function calls.",
+        ));
+    }
     let settings = tools(body)?;
     let mut body = body.clone();
     let mut compress = false;
     if let Some(v) = body.get_mut("plugins") {
         let plugins = v.as_array_mut().ok_or_else(|| error("Invalid plugins"))?;
+        if plugins.iter().any(|p| {
+            !matches!(
+                p["id"].as_str(),
+                Some("context-compression" | "auto-router")
+            )
+        }) {
+            return Err(error(
+                "Unsupported plugin. Channel accepts context-compression and auto-router.",
+            ));
+        }
         let mut seen = false;
         for p in plugins.iter().filter(|p| p["id"] == "context-compression") {
             if seen

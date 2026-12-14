@@ -1018,3 +1018,6 @@ fn catalogue_support_and_routing_guide() {
     }
     assert_eq!(w.wallet(), json!([{"available":1000000,"held":0}]));
 }
+
+#[path = "workflows/previews.rs"]
+mod previews;
