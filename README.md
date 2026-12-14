@@ -12,7 +12,7 @@ inference endpoints, tools, usage records and workspace controls.
 - Static API and developer documentation in `cloudflare-public/docs/`.
 - A Rust public catalogue Worker in `channel-site/`. The site build uses
   `worker-build` and the browser WebAssembly toolchain described below.
-- A legacy JavaScript implementation retained during scenario migration.
+- A Rust workspace dashboard and public site client compiled to WebAssembly.
 
 The feature list is aspirational in places. Read the docs and tests for the
 current contract; a route or page existing does not mean the feature is

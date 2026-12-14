@@ -151,6 +151,42 @@ pub async fn chat(
         }
     };
     let streaming = body["stream"] == true;
+    // The playground drill must never send its first request to OpenAI.
+    // Require both the client key already checked by dispatch and its owner's session.
+    let drill = if let Some(mode) = req.headers().get("X-Channel-Fallback-Test")? {
+        let cookie = req.headers().get("Cookie")?;
+        let owner = if let Some(token) = crate::session_token_from_cookie(cookie.as_deref()) {
+            db.prepare("SELECT agency FROM sessions WHERE digest=? AND expires>unixepoch()")
+                .bind_refs([&D1Type::Text(&crate::key_digest(token))])?
+                .first::<String>(Some("agency"))
+                .await?
+        } else {
+            None
+        };
+        if owner.as_deref() != Some(agency) {
+            return response(
+                403,
+                json!({"error":"Use a client key in its signed-in owner workspace"}),
+            );
+        }
+        if path != "/v1/chat/completions"
+            || streaming
+            || mode != "openai-429"
+            || !plan
+                .routes
+                .iter()
+                .map(|r| r.provider)
+                .eq(["openai", "google"])
+        {
+            return response(
+                400,
+                json!({"error":"Fallback test requires configured OpenAI then Google chat routes"}),
+            );
+        }
+        true
+    } else {
+        false
+    };
     if let Some(options) = body.get("stream_options") {
         if !streaming
             || options.as_object().is_none_or(|o| {
@@ -238,6 +274,12 @@ pub async fn chat(
         return response(
             403,
             json!({"error":"Workspace policy excludes all eligible routes"}),
+        );
+    }
+    if drill && prepared.len() != 2 {
+        return response(
+            400,
+            json!({"error":"Fallback test requires configured OpenAI then Google chat routes"}),
         );
     }
     if prepared.is_empty() {
@@ -355,6 +397,7 @@ pub async fn chat(
                 title,
                 false,
                 false,
+                false,
                 Some(&sink),
             )
             .await;
@@ -362,7 +405,10 @@ pub async fn chat(
         });
         return Ok(out);
     }
-    dispatch(db, id, prepared, fx, info, title, embedding, base64, None).await
+    dispatch(
+        db, id, prepared, fx, info, title, embedding, base64, drill, None,
+    )
+    .await
 }
 async fn dispatch(
     db: &D1Database,
@@ -373,6 +419,7 @@ async fn dispatch(
     title: Option<String>,
     embedding: bool,
     base64: bool,
+    drill: bool,
     sink: Option<&crate::sse::Output>,
 ) -> Result<Response> {
     let mut attempts = vec![];
@@ -383,7 +430,11 @@ async fn dispatch(
         let start = Date::now().as_millis();
         let mut status = 0;
         let mut retry = None;
-        let result = if let Ok(mut res) = fetch(upstream).await {
+        let result = if drill && attempts.is_empty() {
+            status = 429;
+            reason = Some("simulated_openai_429".to_owned());
+            None
+        } else if let Ok(mut res) = fetch(upstream).await {
             status = res.status_code();
             if status == 429 || status == 503 {
                 retry = res

@@ -20,18 +20,7 @@ fn question() -> Value {
     json!([{"role":"user","content":"Seven seats."}])
 }
 pub(super) fn setup() -> (Worker, String, String) {
-    let mut w = Worker::start();
-    let owner = format!("ch_{}", "2".repeat(64));
-    w.sql(
-        "INSERT INTO wallets(agency,available) VALUES('a',1000000)",
-        json!([]),
-    );
-    w.sql(
-        "INSERT INTO channel_keys(digest,agency) VALUES(?,'a')",
-        json!([format!("{:x}", Sha256::digest(&owner))]),
-    );
-    let client = w.call(&owner, "POST", "clients", json!({"name":"demo"}), 201);
-    (w, owner, client["key"].as_str().unwrap().to_owned())
+    Worker::start().seed_client()
 }
 impl Worker {
     fn script(&mut self, rows: Vec<Value>) {

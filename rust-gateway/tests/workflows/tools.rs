@@ -952,3 +952,64 @@ fn rejection_details_do_not_enable_fallback() {
     }
     assert_eq!(balance(&mut w), before);
 }
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn dashboard_fallback_drill() {
+    let (mut w, _, key) = Worker::configured(&["--flash35"]).seed_client();
+    let google = "gemini-3.5-flash-lite";
+    let token = "c".repeat(64);
+    let digest = format!("{:x}", Sha256::digest(&token));
+    let mut req = json!({"path":"/v1/chat/completions","method":"POST","headers":{"content-type":"application/json","authorization":format!("Bearer {key}"),"x-channel-fallback-test":"openai-429"},"body":{"models":[OPEN,google],"messages":question()}});
+    let before = balance(&mut w);
+    w.script(vec![]);
+    assert_eq!(w.send(req.clone())["status"], 403);
+    w.sql("INSERT INTO wallets(agency) VALUES('other')", json!([]));
+    w.sql(
+        "INSERT INTO sessions VALUES(?,'other',unixepoch()+120)",
+        json!([digest]),
+    );
+    req["headers"]["cookie"] = json!(format!("__Host-channel={token}"));
+    assert_eq!(w.send(req.clone())["status"], 403);
+    w.sql(
+        "UPDATE sessions SET agency='a',expires=unixepoch()-1 WHERE digest=?",
+        json!([digest]),
+    );
+    assert_eq!(w.send(req.clone())["status"], 403);
+    w.sql(
+        "UPDATE sessions SET expires=unixepoch()+120 WHERE digest=?",
+        json!([digest]),
+    );
+    for (pointer, value) in [
+        ("/body/models", json!([google, OPEN])),
+        ("/headers/x-channel-fallback-test", json!("invalid")),
+        ("/path", json!("/v1/routing/preview")),
+    ] {
+        let mut invalid = req.clone();
+        *invalid.pointer_mut(pointer).unwrap() = value;
+        assert_eq!(w.send(invalid)["status"], 400);
+    }
+    let mut stream = req.clone();
+    stream["body"]["stream"] = json!(true);
+    assert_eq!(w.send(stream)["status"], 400);
+    w.captured(&[]);
+    assert_eq!(balance(&mut w), before);
+    w.script(vec![quote(),json!({"body":{"responseId":"drill","usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":5,"totalTokenCount":25},"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"OK"}]}}]}})]);
+    let r = w.send(req);
+    assert_eq!(r["status"], 200, "{r}");
+    let sent = w.captured(&[FX, GEM]);
+    assert!(sent[1]["path"].as_str().unwrap().contains(google));
+    let v: Value = serde_json::from_str(r["text"].as_str().unwrap()).unwrap();
+    let attempts = &v["channel"]["attempts"];
+    assert_eq!(attempts[0]["status"], 429);
+    assert_eq!(attempts[0]["reason"], "simulated_openai_429");
+    assert_eq!(attempts[0]["outcome"], "unavailable");
+    assert_eq!(attempts[1]["provider"], "google");
+    assert_eq!(attempts[1]["outcome"], "served");
+    assert_eq!(v["channel"]["micro_gbp"], 14);
+    assert_eq!(balance(&mut w), before - 14);
+    assert_eq!(
+        w.get(&key, "statement", 200)["requests"][0]["routing_attempts"],
+        *attempts
+    );
+}

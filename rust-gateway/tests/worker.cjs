@@ -1,5 +1,6 @@
 const {Miniflare,convertV4MiniflareOptions}=require(process.env.CHANNEL_MINIFLARE || 'miniflare');
 const {readFileSync,readdirSync}=require('node:fs');
+process.chdir(require('node:path').resolve(__dirname,'../..'));
 const assert=require('node:assert/strict');
 const digest=k=>require('node:crypto').createHash('sha256').update(k).digest('hex');
 const key='ch_'+'a'.repeat(64);
@@ -141,6 +142,7 @@ if(process.argv.includes('--ledger-bench')){
  worker.bindings.BENCH_KEY='fixture-only';
 }
 if(process.argv.includes('--two-providers'))delete worker.bindings.ANTHROPIC_API_KEY;
+if(process.argv.includes('--flash35'))worker.bindings.GEMINI_FLASH_LITE_35_ENABLED='true';
 if(process.argv.includes('--sandbox')){
  worker.bindings.REVOLUT_MODE='sandbox';
  for(const k of ['OPENAI_API_KEY','GEMINI_API_KEY','ANTHROPIC_API_KEY'])if(!process.argv.includes(k))delete worker.bindings[k];

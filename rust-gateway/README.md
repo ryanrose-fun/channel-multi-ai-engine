@@ -125,6 +125,21 @@ Send a client bearer key, a model ID from /v1/models/user and alternating text m
 
 ## Checks
 
+Install the pinned Miniflare development dependency by running `npm install`
+in the repository root. From `rust-gateway`, run the local Worker tests after
+building the WebAssembly module. These commands use local D1 and R2 fixtures
+and simulated upstream providers.
+
+```powershell
+worker-build --dev
+node tests/worker.cjs
+cargo test --locked --test workflows -- --ignored
+```
+
+The dashboard fallback drill uses a signed-in owner session and a client key
+from the same account. With `X-Channel-Fallback-Test: openai-429`, the first
+OpenAI call is simulated. The second Google call is billable on a live gateway.
+
 Run these from this directory:
 
 ```powershell

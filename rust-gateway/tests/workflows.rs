@@ -570,7 +570,10 @@ fn routing_order_filtering_and_dispatch() {
 
 impl Worker {
     fn with_client() -> (Self, String, String) {
-        let mut w = Self::configured(&["--two-providers"]);
+        Self::configured(&["--two-providers"]).seed_client()
+    }
+    fn seed_client(self) -> (Self, String, String) {
+        let mut w = self;
         let owner = format!("ch_{}", "2".repeat(64));
         w.sql(
             "INSERT INTO wallets(agency,available) VALUES('a',1000000)",
