@@ -511,3 +511,384 @@ fn malformed_tool_billing_and_completed_result_replay() {
     assert_eq!(end["output"][0]["content"][0]["text"], "7");
     assert_ne!(start["channel"]["request"], end["channel"]["request"]);
 }
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn throttled_fallback_and_scoped_embeddings() {
+    let (mut w, owner, client) = setup();
+    let key = &client;
+    let before = balance(&mut w);
+    let busy =
+        |delay: &str| json!({"status":429,"headers":{"Retry-After":delay},"body":{"error":{}}});
+    w.script(vec![quote(), busy("5"), busy("12")]);
+    let r=w.send(json!({"path":"/v1/chat/completions","method":"POST","headers":{"authorization":format!("Bearer {key}"),"content-type":"application/json"},"body":{"models":[OPEN,GOOGLE],"messages":question()}}));
+    assert_eq!(r["status"], 429, "{r}");
+    assert_eq!(r["headers"]["retry-after"], "12");
+    let failure: Value = serde_json::from_str(r["text"].as_str().unwrap()).unwrap();
+    assert_eq!(r["headers"]["x-channel-request-id"], failure["request"]);
+    assert_eq!(failure["code"], "provider_rate_limited");
+    assert_eq!(failure["billing_status"], "released");
+    assert_eq!(
+        failure["attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["status"].clone())
+            .collect::<Vec<_>>(),
+        vec![json!(429), json!(429)]
+    );
+    w.captured(&[FX, OA, GEM]);
+    assert_eq!(balance(&mut w), before);
+    w.script(vec![]);
+    let model = "text-embedding-3-small";
+    let policy =
+        |name: &str| json!({"providers":["openai"],"models":[name],"zdr":false,"tools":false});
+    w.call(key, "POST", "guardrails/workspace", policy(model), 403);
+    w.call(&owner, "POST", "guardrails/workspace", policy(model), 200);
+    let data = w.get(key, "models/user?output_modalities=all", 200)["data"].clone();
+    assert_eq!(data.as_array().unwrap().len(), 1);
+    assert_eq!(data[0]["id"], model);
+    assert_eq!(
+        data[0]["limits"],
+        json!({"max_inputs":64,"max_input_bytes":32768,"max_dimensions":1536})
+    );
+    assert_eq!(
+        w.get(key, "providers/user", 200)["data"],
+        json!([{"slug":"openai","name":"OpenAI","models":[],"embedding_models":[model]}])
+    );
+    assert_eq!(
+        w.send(json!({"path":"/v1/providers/user","method":"GET","headers":{}}))["status"],
+        401
+    );
+    assert_eq!(
+        w.get(key, "routers/user", 200)["data"],
+        json!([{"id":"channel/auto","strategy":"price","supported_cost_tiers":["low"],"available":false,"models":[]}])
+    );
+    w.call(
+        key,
+        "POST",
+        "chat/completions",
+        json!({"model":OPEN,"messages":question()}),
+        403,
+    );
+    for invalid in [
+        json!({"model":model,"input":vec!["x";65]}),
+        json!({"model":model,"input":"é".repeat(16384)+"x"}),
+        json!({"model":model,"input":"x","dimensions":1537}),
+    ] {
+        w.call(key, "POST", "embeddings", invalid, 400);
+    }
+    let plan = w.call(
+        key,
+        "POST",
+        "embeddings/preview",
+        json!({"model":model,"input":["First private text","Second private text"],"dimensions":2}),
+        200,
+    );
+    assert_eq!(plan["input_count"], 2);
+    assert_eq!(plan["dimensions"], 2);
+    assert_eq!(plan["maximum_hold_micro_gbp"], 2000);
+    assert!(!plan.to_string().contains("private text"));
+    w.call(
+        key,
+        "POST",
+        "embeddings/preview",
+        json!({"model":model,"input":"private","provider":{"zdr":true}}),
+        400,
+    );
+    for restriction in json!([{"data_collection":"deny"},{"zdr":true},{"data_collection":"invalid"},{"zdr":"false"},{"only":["google"]},{"only":["openai"],"ignore":["openai"]},{"only":[]},{"ignore":["unknown"]},{"max_price":{"prompt":0.019}},{"max_price":{"prompt":"0.02"}},{"max_price":{}},{"max_price":{"request":-1}}]).as_array().unwrap(){
+ w.call(key,"POST","embeddings",json!({"model":model,"input":"private","provider":restriction}),400);
+ }
+    w.captured(&[]);
+    assert_eq!(balance(&mut w), before);
+    for base64 in [false, true] {
+        let input = json!(["First example", "Second example"]);
+        let mut body = json!({"model":model,"input":input,"dimensions":2,"provider":{"only":["openai"],"ignore":["google"],"data_collection":"allow","zdr":false,"max_price":{"prompt":0.02,"completion":0,"request":0}}});
+        if base64 {
+            body["encoding_format"] = json!("base64");
+        }
+        w.script(vec![quote(),json!({"headers":{"x-request-id":format!("req_embedding_{base64}")},"body":{"model":model,"data":[{"index":1,"embedding":[0,1]},{"index":0,"embedding":[1,0]}],"usage":{"prompt_tokens":1000,"total_tokens":1000}}})]);
+        let v = w.call(key, "POST", "embeddings", body, 200);
+        let sent = &w.captured(&[FX, OA])[1];
+        assert_eq!(sent["path"], "/v1/embeddings");
+        assert_eq!(sent["body"]["input"], input);
+        for i in 0..2 {
+            assert_eq!(v["data"][i]["index"], i);
+            assert_eq!(v["data"][i]["object"], "embedding");
+            let vector = &v["data"][i]["embedding"];
+            if base64 {
+                assert_eq!(vector, ["AACAPwAAAAA=", "AAAAAAAAgD8="][i]);
+            } else {
+                for j in 0..2 {
+                    assert_eq!(vector[j].as_f64(), Some(if i == j { 1.0 } else { 0.0 }));
+                }
+            }
+        }
+        assert_eq!(v["channel"]["usd_nano"], 20000);
+        let statement = w.get(key, "statement", 200);
+        let rows: Vec<_> = statement["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["request"] == v["channel"]["request"])
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["micro_gbp"], 16);
+    }
+    w.script(vec![]);
+    w.call(
+        key,
+        "POST",
+        "embeddings",
+        json!({"model":model,"input":"invalid","encoding_format":"hex"}),
+        400,
+    );
+    w.call(&owner, "POST", "guardrails/workspace", policy(OPEN), 200);
+    for path in ["embeddings", "embeddings/preview"] {
+        w.call(
+            key,
+            "POST",
+            path,
+            json!({"model":model,"input":"denied"}),
+            403,
+        );
+    }
+    w.captured(&[]);
+    assert_eq!(balance(&mut w), before - 32);
+}
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn agency_trial_checkout_and_review() {
+    // The outbound fixture emulates the merchant. Sandbox bindings deliberately
+    // prohibit mixing real provider credentials with sandbox credits.
+    let mut w = Worker::configured(&["--two-providers"]);
+    let start = w.send(json!({"path":"/auth/oauth/google/start","method":"GET"}));
+    assert_eq!(start["status"], 303);
+    let url = start["headers"]["location"].as_str().unwrap();
+    assert!(url.starts_with("https://accounts.google.com/"));
+    let state = url
+        .split_once("state=")
+        .unwrap()
+        .1
+        .split('&')
+        .next()
+        .unwrap();
+    let ticket = start["headers"]["set-cookie"]
+        .as_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let callback=w.send(json!({"path":format!("/auth/oauth/google/callback?state={state}&code=a%2Bb"),"method":"GET","headers":{"cookie":ticket}}));
+    assert_eq!(
+        callback["headers"]["location"], "https://local.test/workspace",
+        "{callback}"
+    );
+    let token = callback["headers"]["set-cookie"]
+        .as_str()
+        .unwrap()
+        .split_once("__Host-channel=")
+        .unwrap()
+        .1
+        .split(';')
+        .next()
+        .unwrap();
+    let session = |w: &mut Worker, path: &str, body: Value, status: u16| {
+        let mut req = json!({"path":format!("/v1/{path}"),"method":"GET","headers":{"cookie":format!("__Host-channel={token}"),"content-type":"application/json","origin":"https://local.test"}});
+        if !body.is_null() {
+            req["method"] = json!("POST");
+            req["body"] = body;
+        }
+        let r = w.send(req);
+        assert_eq!(r["status"], status, "{r}");
+        serde_json::from_str::<Value>(r["text"].as_str().unwrap()).unwrap()
+    };
+    let credit = |w: &mut Worker| {
+        session(w, "credits", Value::Null, 200)["available_micro_gbp"]
+            .as_i64()
+            .unwrap()
+    };
+    let client = session(&mut w, "clients", json!({"name":"Stationery"}), 201);
+    let key = client["key"].as_str().unwrap();
+    assert!(
+        key.starts_with("ch_")
+            && key.len() == 67
+            && key[3..].bytes().all(|c| c.is_ascii_hexdigit())
+    );
+    assert_eq!(
+        w.get(key, "key", 200)["data"],
+        json!({"client":"Stationery","scope":"client","is_management_key":false,"expires_at":null})
+    );
+    session(&mut w, "clients", json!({"name":"Stationery"}), 409);
+    w.get(key, "credits", 403);
+    let document = "Purchase order PO-204, revision B. Deliver 24 cartons of A4 paper at £18.50 per carton to the central print room by 14 March. The earlier draft listed 30 cartons. Freight is included. VAT is excluded. Return the order reference, net value and delivery deadline.";
+    let body = json!({"models":[OPEN,GOOGLE],"messages":[{"role":"user","content":document}]});
+    let answer = "PO-204 revision B: £444.00 net, delivery by 14 March.";
+    let busy = json!({"status":429,"body":{"error":{"message":"rate limit"}}});
+    assert_eq!(credit(&mut w), 250000);
+    for i in 0..3 {
+        if i == 1 {
+            let remaining = credit(&mut w);
+            let order = session(&mut w, "checkout", json!({"credit_pence":2000}), 200);
+            assert_eq!(
+                w.send(json!({"order":"mock-0","patch":{"state":"completed"}}))["amount"],
+                2090
+            );
+            for _ in 0..2 {
+                session(
+                    &mut w,
+                    &format!("checkout?order={}", order["id"].as_str().unwrap()),
+                    Value::Null,
+                    200,
+                );
+            }
+            assert_eq!(credit(&mut w), remaining + 20000000);
+        }
+        let before = credit(&mut w);
+        let fallback = i == 2;
+        if fallback {
+            w.script(vec![quote(),busy.clone(),json!({"body":{"responseId":"google","usageMetadata":{"promptTokenCount":80,"candidatesTokenCount":20,"totalTokenCount":100},"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":answer}]}}]}})]);
+        } else {
+            w.script(vec![
+                quote(),
+                completion(
+                    &format!("oa{i}"),
+                    json!({"role":"assistant","content":answer}),
+                    80,
+                    20,
+                ),
+            ]);
+        }
+        let v = w.inference(key, "chat/completions", body.clone(), false, 200);
+        let sent = w.captured(if fallback { &[FX, OA, GEM] } else { &[FX, OA] });
+        for req in sent.as_array().unwrap().iter().skip(1) {
+            assert!(req["body"].to_string().contains("PO-204"));
+        }
+        assert_eq!(v["choices"][0]["message"]["content"], answer);
+        assert_eq!(v["choices"][0]["finish_reason"], "stop");
+        assert_eq!(v["provider"], if fallback { "google" } else { "openai" });
+        let id = v["channel"]["request"].as_str().unwrap();
+        let statement = w.get(key, "statement", 200);
+        let rows: Vec<_> = statement["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["request"] == id)
+            .collect();
+        assert_eq!(rows.len(), 1);
+        let row = rows[0];
+        let debit = before - credit(&mut w);
+        assert!(debit > 0);
+        assert_eq!(row["micro_gbp"], debit);
+        assert_eq!(v["channel"]["micro_gbp"], debit);
+        assert_eq!(row["status"], "settled");
+        assert_eq!(row["held_micro_gbp"], 0);
+        assert_eq!(row["serving_provider"], v["provider"]);
+        let attempts: Vec<_> = row["routing_attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| json!([a["provider"], a["outcome"]]))
+            .collect();
+        assert_eq!(
+            json!(attempts),
+            if fallback {
+                json!([["openai", "unavailable"], ["google", "served"]])
+            } else {
+                json!([["openai", "served"]])
+            }
+        );
+        let receipt = &w.get(key, &format!("generation?id={id}"), 200)["data"];
+        assert_eq!(receipt["attempts"], row["routing_attempts"]);
+        assert_eq!(receipt["micro_gbp"], debit);
+    }
+    let statement = w.get(key, "statement", 200);
+    let rows = statement["requests"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows.iter()
+            .map(|r| r["request"].as_str().unwrap())
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        3
+    );
+    assert_eq!(statement["total_held_micro_gbp"], 0);
+    let remaining = credit(&mut w);
+    assert_eq!(
+        remaining + statement["total_micro_gbp"].as_i64().unwrap(),
+        20250000
+    );
+    w.script(vec![quote(),busy,json!({"status":503,"headers":{"Retry-After":"15"},"body":{"error":{"code":503,"status":"UNAVAILABLE","message":"This model is currently experiencing high demand."}}})]);
+    let r=w.send(json!({"path":"/v1/chat/completions","method":"POST","headers":{"authorization":format!("Bearer {key}"),"content-type":"application/json"},"body":body}));
+    assert_eq!(r["status"], 503, "{r}");
+    assert_eq!(r["headers"]["retry-after"], "15");
+    w.captured(&[FX, OA, GEM]);
+    let v: Value = serde_json::from_str(r["text"].as_str().unwrap()).unwrap();
+    assert_eq!(v["code"], "model_high_demand");
+    assert_eq!(v["billing_status"], "released");
+    assert_eq!(credit(&mut w), remaining);
+    let statement = w.get(key, "statement", 200);
+    let row = statement["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["request"] == v["request"])
+        .unwrap();
+    assert_eq!(row["status"], "released");
+    assert_eq!(row["micro_gbp"], 0);
+    assert_eq!(row["held_micro_gbp"], 0);
+}
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn early_delivery_usage_and_cancellation() {
+    let (mut w, _, key) = setup();
+    w.call(&key,"POST","routing/preview",json!({"model":OPEN,"messages":question(),"stream":true,"stream_options":{"include_usage":1}}),400);
+    for (cancel, usage) in [
+        (false, Some(true)),
+        (false, Some(false)),
+        (false, None),
+        (true, Some(true)),
+    ] {
+        let mut body = json!({"model":OPEN,"messages":question(),"stream":true,"provider":{"require_parameters":true}});
+        if let Some(value) = usage {
+            body["stream_options"] = json!({"include_usage":value});
+        }
+        let before = balance(&mut w);
+        let r=w.send(json!({"stream":"open","method":"POST","path":"/v1/chat/completions","headers":{"authorization":format!("Bearer {key}"),"content-type":"application/json"},"body":body}));
+        assert_eq!(r["status"], 200, "{r}");
+        assert!(
+            r["headers"]["content-type"]
+                .as_str()
+                .unwrap()
+                .starts_with("text/event-stream")
+        );
+        assert!(r["text"].as_str().unwrap().contains("hello"));
+        let id = r["headers"]["x-channel-request-id"].as_str().unwrap();
+        let settled = |w: &mut Worker| {
+            w.sql(
+                "SELECT actual FROM settlements WHERE request=?",
+                json!([id]),
+            )
+        };
+        assert_eq!(settled(&mut w), json!([]));
+        let tail = w.send(json!({"stream":if cancel{"cancel"}else{"finish"}}));
+        if !cancel {
+            let text = tail.as_str().unwrap();
+            assert_eq!(text.contains("\"usage\""), usage.unwrap_or(true));
+            assert!(
+                text.contains(id) && text.ends_with("data: [DONE]\n\n"),
+                "{text}"
+            );
+        }
+        for _ in 0..100 {
+            if settled(&mut w) != json!([]) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(settled(&mut w), json!([{"actual":26}]));
+        assert_eq!(balance(&mut w), before - 26);
+    }
+}

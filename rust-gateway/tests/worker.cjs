@@ -152,9 +152,34 @@ for(const f of readdirSync('migrations').filter(n=>n.endsWith('.sql')).sort()){
 // process can submit fixture operations, never a deployed HTTP client.
 if(process.argv.includes('--bridge')){
  const lines=require('node:readline').createInterface({input:process.stdin});
+ let reader,deadline;
  for await(const line of lines){
-  const {sql,args=[],path,method,headers,body,ticks,order,patch,provider,script}=JSON.parse(line);
-  if(script!==undefined){
+  const {sql,args=[],path,method,headers,body,ticks,order,patch,provider,script,stream}=JSON.parse(line);
+  if(stream==='open'){
+   pauseStream=true;
+   deadline=setTimeout(()=>{console.error('Stream fixture timed out');process.exit(1)},10000);
+   const r=await mf.dispatchFetch('https://local.test'+path,{method,headers,body:JSON.stringify(body)});
+   reader=r.body.getReader();
+   let text='';
+   while(!text.includes('\n\n')){
+    const chunk=await reader.read();
+    if(chunk.done)break;
+    text+=new TextDecoder().decode(chunk.value);
+   }
+   console.log(JSON.stringify({status:r.status,headers:Object.fromEntries(r.headers),text}));
+  }else if(stream==='cancel'||stream==='finish'){
+   const cancelled=stream==='cancel'?reader.cancel():null;
+   releaseStream();releaseStream=null;pauseStream=false;
+   let text='';
+   if(cancelled)await cancelled;
+   else for(;;){
+    const chunk=await reader.read();
+    if(chunk.done)break;
+    text+=new TextDecoder().decode(chunk.value);
+   }
+   clearTimeout(deadline);
+   console.log(JSON.stringify(text));
+  }else if(script!==undefined){
    console.log(JSON.stringify({requests:requests.splice(0),remaining:scripted?.length??0}));
    scripted=script;
   }else if(provider){
@@ -172,7 +197,9 @@ if(process.argv.includes('--bridge')){
    const stmt=db.prepare(sql);
    console.log(JSON.stringify((await (args.length?stmt.bind(...args):stmt).all()).results));
   }else{
-   const r=await mf.dispatchFetch('https://local.test'+path,{method,headers,body:JSON.stringify(body)});
+   const r=await mf.dispatchFetch('https://local.test'+path,{method,headers,redirect:'manual',body:JSON.stringify(body)});
+   if(path.startsWith('/auth/oauth/')&&path.endsWith('/start')&&r.status===303)
+     challenge=new URL(r.headers.get('location')).searchParams.get('code_challenge');
    console.log(JSON.stringify({status:r.status,headers:Object.fromEntries(r.headers),text:await r.text()}));
   }
  }
