@@ -481,6 +481,14 @@ async fn dispatch(
         return pending();
     }
     v.data["usage"]["cost"] = json!(v.nano as f64 / 1e9);
+    if !v.data["usage"]["prompt_tokens_details"].is_object() {
+        v.data["usage"]["prompt_tokens_details"] = json!({});
+    }
+    v.data["usage"]["prompt_tokens_details"]["cached_tokens"] = json!(v.cached);
+    if !v.data["choices"].is_null() {
+        v.data["provider"] = json!(r.provider);
+        v.data["usage"]["total_tokens"] = json!(v.input + v.output);
+    }
     v.data["channel"] = json!({"request":id,"provider":r.provider,"attempts":attempts,"micro_gbp":amount,"usd_nano":v.nano,"micro_eur":euro});
     if let Value::Object(fields) = info {
         v.data["channel"].as_object_mut().unwrap().extend(fields)

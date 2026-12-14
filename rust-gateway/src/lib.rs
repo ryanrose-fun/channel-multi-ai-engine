@@ -12,6 +12,8 @@ mod datetime;
 #[cfg(target_arch = "wasm32")]
 mod destinations;
 pub mod embeddings;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod extraction;
 #[cfg(target_arch = "wasm32")]
 mod files;
 #[cfg(target_arch = "wasm32")]
@@ -2874,7 +2876,8 @@ async fn fixture_chat(
     use worker::*;
     if !matches!(
         path,
-        "/v1/messages/preview"
+        "/v1/extractions"
+            | "/v1/messages/preview"
             | "/v1/responses/preview"
             | "/v1/routing/preview"
             | "/v1/chat/completions"
@@ -3008,6 +3011,11 @@ async fn dispatch(
         return Ok(Some(response));
     };
 
+    if path == "/v1/extractions" {
+        return Box::pin(extraction::handle(ctx, req, env, &body))
+            .await
+            .map(Some);
+    }
     let mut body = body;
     if !path.starts_with("/v1/embeddings") {
         if let Some(r) = presets::apply(&db, &owner.agency, &mut body).await? {

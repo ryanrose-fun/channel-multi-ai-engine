@@ -36,6 +36,11 @@ const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/ind
  if(u.hostname==='api.frankfurter.dev')return Response.json({base:'USD',rates:{GBP:0.8,EUR:0.9},date:'2026-01-01'});
  if(req.method==='POST'){
    const payload=await req.json();
+   if(payload.response_format?.json_schema?.name==='channel_extraction'){
+     assert.equal(payload.response_format.json_schema.strict,true);
+     const content=payload.messages[0].content;
+     return Response.json({id:'extract',model:payload.model,usage:{prompt_tokens:20,completion_tokens:4},choices:[{finish_reason:'stop',message:{content}}]});
+   }
    if(payload.tools?.[0]?.function?.name==='channel_datetime'){
      return Response.json({model:payload.model,id:'clock',usage:{prompt_tokens:20,completion_tokens:4},choices:[{message:{role:'assistant',content:null,tool_calls:[{type:'function',id:'time',function:{name:'channel_datetime',arguments:'{}'}}]},finish_reason:'tool_calls'}]});
    }
@@ -364,6 +369,30 @@ assert.equal((await call('auto-topup')).enabled,false);
  const duplicate=await call('chat/completions',body,other.key);
  assert.equal((await call('generation?id=synthetic',undefined,other.key)).data.id,duplicate.channel.request);
  assert.equal((await call('generation?id=synthetic',undefined,client.key)).data.client,'demo');
+}
+{
+ const schema={type:'object',additionalProperties:false,required:['quantity'],properties:{quantity:{type:'integer'}}};
+ const task={model:body.model,input:'{"quantity":5}',schema};
+ const oldBalance=await balance();
+ calls.length=0;
+ await call('extractions',task,key,403);
+ await call('extractions',{...task,schema:{...schema,required:['missing']}},client.key,400);
+ await call('extractions',{...task,provider:[]},client.key,400);
+ assert.deepEqual(calls,[]);
+ const extracted=await call('extractions',task,client.key);
+ assert.equal(extracted.output.quantity,5);
+ assert.equal(extracted.usage.total_tokens,24);
+ assert.equal(extracted.usage.prompt_tokens_details.cached_tokens,0);
+ assert.equal(extracted.channel.micro_gbp,26);
+ for(const input of ['bad','{"quantity":3.5}','{"quantity":5,"extra":true}']){
+   const res=await mf.dispatchFetch('https://local.test/v1/extractions',{method:'POST',body:JSON.stringify({...task,input}),headers:{authorization:'Bearer '+client.key,'Content-Type':'application/json'}});
+   assert.equal(res.status,502);
+   assert.equal(res.headers.get('x-should-retry'),'false');
+   const data=await res.json();
+   assert.equal(data.channel.micro_gbp,26);
+   assert.equal(data.channel.request,res.headers.get('x-channel-request-id'));
+ }
+ assert.equal(await balance(),oldBalance-4*26);
 }
 const multi={messages:body.messages,models:[body.model,'gemini-3.1-flash-lite']};
 const settings={model:'channel/auto',locked:true,sort:'',cost_tier:'low',allowed_models:['google/*'],excluded_models:[]};

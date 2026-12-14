@@ -15,6 +15,7 @@ development only; production bindings and secrets are not configured here.
 | `GET /v1/openapi.json` | Returns an OpenAPI 3.1 preview contract for documented Rust preview paths, including membership and invitation routes; omits unimplemented route families; `POST` returns 405 | Rust unit check covers the updated contract; the last local Wrangler check covered the earlier 22-path document; full S1 fixture and breaking-change validation still required |
 | GET /v1/models, /v1/providers, /v1/models/count | Configured direct routes. The /user variants apply key and workspace restrictions. | Local policy tests |
 | POST /v1/chat/completions | Fixture mode or direct chat requests to configured providers | Live requests unverified |
+| POST /v1/extractions | Client-key requests with strict object schemas. Invalid provider output returns HTTP 502 with a receipt and retry disabled. | Native schema tests and local Worker billing checks |
 | POST /v1/messages and /v1/responses | Text, inline images, system instructions, client function calls, stateless replay and usage. Responses supports streaming and text formatting. Messages accepts x-api-key and requires non-streaming mode. | Native and local Worker HTTP |
 | /v1/presets | Management keys can create, inspect, delete, list revisions and restore routing presets. Chat requests accept a preset or an @preset/slug model. | Local Worker HTTP |
 | GET /v1/rankings | Authenticated seven-day catalogue snapshot. No tenant usage. | Local Worker HTTP |
