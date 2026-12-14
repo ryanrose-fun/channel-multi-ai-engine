@@ -12,6 +12,8 @@ pub struct Decoder {
     finish: V,
     done: bool,
     block: Option<u64>,
+    tool_index: usize,
+    arguments: String,
     size: usize,
 }
 fn extend(target: &mut V, v: &V) -> Result<()> {
@@ -151,27 +153,52 @@ impl Decoder {
                     return Err("Invalid Claude block index");
                 }
                 let b = &v["content_block"];
-                if b["type"] != "text" {
+                if !matches!(b["type"].as_str(), Some("text" | "tool_use")) {
                     return Err("Unsupported Claude block");
                 }
                 self.block = i;
                 blocks.push(b.clone());
-                if b["text"] == "" {
+                if b["type"] == "tool_use" {
+                    self.arguments.clear();
+                    choice["delta"]["tool_calls"] = json!([{"index":self.tool_index,"id":b["id"],"type":"function","function":{"name":b["name"],"arguments":""}}]);
+                } else if b["text"] == "" {
                     return Ok(None);
+                } else {
+                    choice["delta"]["content"] = b["text"].clone();
                 }
-                choice["delta"]["content"] = b["text"].clone();
             }
             "content_block_delta" if i.is_some() && self.block == i => {
-                if v["delta"]["type"] != "text_delta" {
+                let block = &mut self.data["content"][i.unwrap() as usize];
+                if block["type"] == "tool_use" && v["delta"]["type"] == "input_json_delta" {
+                    let part = v["delta"]["partial_json"]
+                        .as_str()
+                        .ok_or("Missing tool arguments")?;
+                    self.arguments.push_str(part);
+                    choice["delta"]["tool_calls"] =
+                        json!([{"index":self.tool_index,"function":{"arguments":part}}]);
+                } else if block["type"] != "text" || v["delta"]["type"] != "text_delta" {
                     return Err("Unsupported Claude delta");
+                } else {
+                    let text = &v["delta"]["text"];
+                    extend(&mut block["text"], text)?;
+                    choice["delta"]["content"] = text.clone();
                 }
-                let text = &v["delta"]["text"];
-                extend(&mut self.data["content"][i.unwrap() as usize]["text"], text)?;
-                choice["delta"]["content"] = text.clone();
             }
             "content_block_stop" if i.is_some() && self.block == i => {
                 self.block = None;
-                return Ok(None);
+                let block = &mut self.data["content"][i.unwrap() as usize];
+                if block["type"] != "tool_use" {
+                    return Ok(None);
+                }
+                let index = self.tool_index;
+                self.tool_index += 1;
+                if !self.arguments.is_empty() {
+                    block["input"] = serde_json::from_str(&self.arguments)
+                        .map_err(|_| "Invalid streamed tool arguments")?;
+                    return Ok(None);
+                }
+                choice["delta"]["tool_calls"] =
+                    json!([{"index":index,"function":{"arguments":block["input"].to_string()}}]);
             }
             "message_delta" if self.block.is_none() && v["usage"]["output_tokens"].is_u64() => {
                 self.finish = v["delta"]["stop_reason"].clone();
@@ -188,6 +215,7 @@ impl Decoder {
                 choice["finish_reason"] = json!(match self.finish.as_str() {
                     Some("max_tokens" | "model_context_window_exceeded") => "length",
                     Some("refusal") => "content_filter",
+                    Some("tool_use") => "tool_calls",
                     _ => "stop",
                 });
             }

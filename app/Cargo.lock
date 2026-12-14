@@ -154,6 +154,8 @@ name = "channel-gateway"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "futures-channel",
+ "futures-util",
  "getrandom 0.2.17",
  "serde",
  "serde_json",

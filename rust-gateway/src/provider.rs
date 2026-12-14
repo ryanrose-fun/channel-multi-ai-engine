@@ -281,13 +281,32 @@ impl Route {
         }
     }
     pub fn payload(self, body: &Value) -> Result<Value, &'static str> {
+        let p = crate::conversation::prepare(body).map_err(|_| "Invalid conversation")?;
+        if !self.accepts(&p.body, p.tools, p.images) {
+            return Err("Unsupported options for this provider");
+        }
+        self.encode(&p.body)
+    }
+    pub(crate) fn encode(self, body: &Value) -> Result<Value, &'static str> {
+        crate::chat::validate(body)?;
         let object = body.as_object().ok_or("Expected an object")?;
         if object.keys().any(|k| {
             !matches!(
                 k.as_str(),
-                "model" | "messages" | "stream" | "max_tokens" | "max_completion_tokens"
+                "model"
+                    | "messages"
+                    | "stream"
+                    | "max_tokens"
+                    | "max_completion_tokens"
+                    | "tools"
+                    | "tool_choice"
+                    | "parallel_tool_calls"
+                    | "response_format"
+                    | "stop"
+                    | "temperature"
+                    | "top_p"
             )
-        }) || body.get("stream").is_some_and(|s| s != false)
+        }) || body.get("stream").is_some_and(|s| !s.is_boolean())
         {
             return Err("Unsupported chat option");
         }
@@ -303,64 +322,7 @@ impl Route {
         {
             return Err("Conflicting token limits");
         }
-        let turns = body["messages"].as_array().ok_or("Missing messages")?;
-        let offset = usize::from(
-            turns
-                .first()
-                .is_some_and(|m| matches!(m["role"].as_str(), Some("system" | "developer"))),
-        );
-        let n = turns.len() - offset;
-        if n > 31 || n % 2 == 0 {
-            return Err("Expected alternating turns ending with a user");
-        }
-        let mut size = 0;
-        for (i, m) in turns.iter().enumerate() {
-            if m.as_object().is_none_or(|o| o.len() != 2)
-                || (i >= offset
-                    && m["role"]
-                        != if (i - offset) % 2 == 0 {
-                            "user"
-                        } else {
-                            "assistant"
-                        })
-            {
-                return Err("Invalid message");
-            }
-            size += m["content"]
-                .as_str()
-                .filter(|v| !v.trim().is_empty())
-                .ok_or("Expected text")?
-                .len();
-            if size > 4096 {
-                return Err("Content exceeds 4096 bytes");
-            }
-        }
-
-        if self.provider == "anthropic" {
-            let mut out =
-                json!({"model":self.model,"messages":&turns[offset..],"max_tokens":limit});
-            if offset == 1 {
-                out["system"] = turns[0]["content"].clone()
-            }
-            return Ok(out);
-        }
-        if self.provider == "google" {
-            let contents:Vec<_>=turns[offset..].iter().map(|m|json!({"role":if m["role"]=="assistant"{"model"}else{"user"},"parts":[{"text":m["content"]}]})).collect();
-            let mut out = json!({"contents":contents,"generationConfig":{"maxOutputTokens":limit,"thinkingConfig":{"thinkingLevel":"minimal"}}});
-            if offset == 1 {
-                out["systemInstruction"] = json!({"parts":[{"text":turns[0]["content"]}]})
-            }
-            return Ok(out);
-        }
-        let mut out = json!({"model":self.model,"messages":turns});
-        if self.provider == "openai" {
-            out["store"] = json!(false);
-            out["service_tier"] = json!("default");
-            out["max_completion_tokens"] = json!(limit)
-        } else {
-            out["max_tokens"] = json!(limit)
-        }
-        Ok(out)
+        crate::chat::encode(self, body, limit)
     }
 }
 #[test]
@@ -396,82 +358,102 @@ impl Route {
                 .ok_or("Invalid token count")
         };
         let optional = |val: &Value| if val.is_null() { Ok(0) } else { count(val) };
-        let (id, model, content, reason, finish, input, cached, output, thinking) =
-            match self.provider {
-                "anthropic" => {
-                    let usage = &v["usage"];
-                    if optional(&usage["cache_creation_input_tokens"])? != 0
-                        || optional(&usage["cache_read_input_tokens"])? != 0
-                    {
-                        return Err("Unexpected cached tokens");
-                    }
-                    let mut text = String::new();
-                    for block in v["content"].as_array().ok_or("Missing Claude content")? {
-                        if block["type"] != "text" {
-                            return Err("Unsupported Claude content");
+        let mut calls = Vec::new();
+        let (id, model, content, reason, finish, input, cached, output, thinking) = match self
+            .provider
+        {
+            "anthropic" => {
+                let usage = &v["usage"];
+                if optional(&usage["cache_creation_input_tokens"])? != 0
+                    || optional(&usage["cache_read_input_tokens"])? != 0
+                {
+                    return Err("Unexpected cached tokens");
+                }
+                let mut text = String::new();
+                for block in v["content"].as_array().ok_or("Missing Claude content")? {
+                    if block["type"] == "tool_use" {
+                        if !block["id"].is_string()
+                            || !block["input"].is_object()
+                            || !crate::conversation::name(&block["name"])
+                        {
+                            return Err("Invalid Claude tool call");
                         }
-                        text.push_str(block["text"].as_str().ok_or("Invalid text block")?);
+                        calls.push(json!({"id":block["id"],"type":"function","function":{"name":block["name"],"arguments":block["input"].to_string()}}));
+                        continue;
                     }
-                    let reason = &v["stop_reason"];
-                    let finish = match reason.as_str() {
-                        Some("max_tokens" | "model_context_window_exceeded") => "length",
-                        Some("refusal") => "content_filter",
-                        _ => "stop",
-                    };
-                    (
-                        &v["id"],
-                        &v["model"],
-                        text,
-                        reason,
-                        finish,
-                        count(&usage["input_tokens"])?,
-                        0,
-                        count(&usage["output_tokens"])?,
-                        None,
-                    )
-                }
-                "google" => {
-                    let usage = &v["usageMetadata"];
-                    let input = count(&usage["promptTokenCount"])?;
-                    let cached = optional(&usage["cachedContentTokenCount"])?;
-                    let thoughts = optional(&usage["thoughtsTokenCount"])?;
-                    let output = optional(&usage["candidatesTokenCount"])? + thoughts;
-                    if input + output != count(&usage["totalTokenCount"])? {
-                        return Err("Inconsistent Gemini usage");
+                    if block["type"] != "text" {
+                        return Err("Unsupported Claude content");
                     }
-                    let choice = &v["candidates"][0];
-                    let reason = choice
-                        .get("finishReason")
-                        .unwrap_or(&v["promptFeedback"]["blockReason"]);
-                    let finish = match reason.as_str() {
-                        Some("STOP") => "stop",
-                        Some("MAX_TOKENS") => "length",
-                        _ => "content_filter",
-                    };
-                    let text = choice["content"]["parts"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|p| p["thought"] != true)
-                        .filter_map(|p| p["text"].as_str())
-                        .collect::<String>();
-                    (
-                        &v["responseId"],
-                        &v["modelVersion"],
-                        text,
-                        reason,
-                        finish,
-                        input,
-                        cached,
-                        output,
-                        usage["thoughtsTokenCount"].as_u64(),
-                    )
+                    text.push_str(block["text"].as_str().ok_or("Invalid text block")?);
                 }
-                _ => return completion(rate, v),
-            };
+                let reason = &v["stop_reason"];
+                let finish = match reason.as_str() {
+                    Some("max_tokens" | "model_context_window_exceeded") => "length",
+                    Some("refusal") => "content_filter",
+                    Some("tool_use") => "tool_calls",
+                    _ => "stop",
+                };
+                (
+                    &v["id"],
+                    &v["model"],
+                    text,
+                    reason,
+                    finish,
+                    count(&usage["input_tokens"])?,
+                    0,
+                    count(&usage["output_tokens"])?,
+                    None,
+                )
+            }
+            "google" => {
+                let usage = &v["usageMetadata"];
+                let input = count(&usage["promptTokenCount"])?;
+                let cached = optional(&usage["cachedContentTokenCount"])?;
+                let thoughts = optional(&usage["thoughtsTokenCount"])?;
+                let output = optional(&usage["candidatesTokenCount"])? + thoughts;
+                if input + output != count(&usage["totalTokenCount"])? {
+                    return Err("Inconsistent Gemini usage");
+                }
+                let choice = &v["candidates"][0];
+                let reason = choice
+                    .get("finishReason")
+                    .unwrap_or(&v["promptFeedback"]["blockReason"]);
+                let finish = match reason.as_str() {
+                    Some("STOP") => "stop",
+                    Some("MAX_TOKENS") => "length",
+                    _ => "content_filter",
+                };
+                let text = choice["content"]["parts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|p| p["thought"] != true)
+                    .filter_map(|p| p["text"].as_str())
+                    .collect::<String>();
+                (
+                    &v["responseId"],
+                    &v["modelVersion"],
+                    text,
+                    reason,
+                    finish,
+                    input,
+                    cached,
+                    output,
+                    usage["thoughtsTokenCount"].as_u64(),
+                )
+            }
+            _ => return completion(rate, v),
+        };
         let mut data = json!({"id":id,"model":model.as_str().unwrap_or(self.model),"object":"chat.completion",
  "choices":[{"index":0,"message":{"role":"assistant","content":content},"finish_reason":finish}],
  "usage":{"prompt_tokens":input,"completion_tokens":output,"total_tokens":input+output,"prompt_tokens_details":{"cached_tokens":cached}}});
+        if !calls.is_empty() {
+            let msg = &mut data["choices"][0]["message"];
+            if content.is_empty() {
+                msg["content"] = Value::Null
+            }
+            msg["tool_calls"] = Value::Array(calls)
+        }
         if let Some(t) = thinking {
             data["usage"]["completion_tokens_details"] = json!({"reasoning_tokens":t});
         }

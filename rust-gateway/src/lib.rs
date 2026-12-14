@@ -4,7 +4,9 @@
 mod batches;
 #[cfg(target_arch = "wasm32")]
 mod billing;
+mod chat;
 pub mod compat;
+pub mod conversation;
 #[cfg(target_arch = "wasm32")]
 mod destinations;
 pub mod embeddings;
@@ -1422,7 +1424,7 @@ async fn model_discovery_route(
         routes = permitted;
     }
     if method == "GET" && !routes.is_empty() {
-        let models:Vec<_>=routes.iter().map(|r|if r.model==embeddings::MODEL{json!({"id":r.model,"object":"model","owned_by":r.provider,"endpoints":["/v1/embeddings"],"supported_parameters":["dimensions","encoding_format","provider"]})}else{let mut parameters=vec!["max_tokens","max_completion_tokens"];if r.supports_stream(){parameters.extend(["stream","stream_options"])}json!({"id":r.model,"object":"model","owned_by":r.provider,"endpoints":["/v1/chat/completions","/v1/responses","/v1/messages"],"supported_parameters":parameters})}).collect();
+        let models:Vec<_>=routes.iter().map(|r|if r.model==embeddings::MODEL{json!({"id":r.model,"object":"model","owned_by":r.provider,"endpoints":["/v1/embeddings"],"supported_parameters":["dimensions","encoding_format","provider"]})}else{let parameters=r.parameters();json!({"id":r.model,"object":"model","owned_by":r.provider,"endpoints":["/v1/chat/completions","/v1/responses","/v1/messages"],"input_modalities":if r.supports_stream(){vec!["text","image"]}else{vec!["text"]},"supported_parameters":parameters})}).collect();
         match path {
             "/v1/models" | "/v1/models/user" => route.body = json!({"object":"list","data":models}),
             "/v1/models/count" => route.body = json!({"data":{"count":models.len()}}),

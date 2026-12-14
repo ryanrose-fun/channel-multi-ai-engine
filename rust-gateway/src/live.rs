@@ -96,6 +96,7 @@ pub async fn chat(
         body["model"].as_str(),
         Some(crate::embeddings::MODEL | "openai/text-embedding-3-small")
     );
+    let mut info = json!({});
     let mut plan = if embedding {
         crate::routing::Plan {
             routes: ROUTES
@@ -108,8 +109,26 @@ pub async fn chat(
         }
     } else {
         let defaults = settings(db, agency).await?;
-        match crate::routing::select(body, &defaults, when) {
-            Ok(p) => p,
+        let prepared = match crate::conversation::prepare(body) {
+            Ok(v) => v,
+            Err(e) => return response(400, e),
+        };
+        info = prepared.info;
+        if let Err(msg) = crate::chat::validate(&prepared.body) {
+            return response(400, json!({"error":msg}));
+        }
+        match crate::routing::select(&prepared.body, &defaults, when) {
+            Ok(mut p) => {
+                p.routes
+                    .retain(|r| r.accepts(&p.payload, prepared.tools, prepared.images));
+                if p.routes.is_empty() {
+                    return response(
+                        400,
+                        json!({"error":"No route supports the requested parameters"}),
+                    );
+                }
+                p
+            }
             Err(e) => return response(400, json!({"error":e})),
         }
     };
@@ -132,7 +151,6 @@ pub async fn chat(
             .remove("stream_options");
     }
     if streaming {
-        plan.payload.as_object_mut().unwrap().remove("stream");
         plan.routes.retain(|r| r.supports_stream());
         if plan.routes.is_empty() {
             return response(400, json!({"error":"No route supports streaming"}));
@@ -155,7 +173,7 @@ pub async fn chat(
         let mut payload = match if embedding {
             crate::embeddings::payload(body)
         } else {
-            r.payload(&plan.payload)
+            r.encode(&plan.payload)
         } {
             Ok(v) => v,
             Err(e) => return response(400, json!({"error":e})),
@@ -252,22 +270,29 @@ pub async fn chat(
             "max_tokens",
             "max_completion_tokens",
             "stream",
-            "stream_options"
+            "stream_options",
+            "tools",
+            "parallel_tool_calls",
+            "tool_choice",
+            "top_p",
+            "temperature",
+            "response_format",
+            "stop"
         ]
         .into_iter()
         .filter(|k| body.get(k).is_some())
         .collect::<Vec<_>>()
     );
     if preview {
-        let n = body["messages"].as_array().map_or(0, Vec::len);
         let max = body["max_completion_tokens"]
             .as_u64()
             .or_else(|| body["max_tokens"].as_u64())
             .unwrap_or(256);
-        return response(
-            200,
-            json!({"routing_decision":plan.decision,"routes":candidates,"max_completion_tokens":max,"maximum_hold_micro_gbp":maximum,"retained_message_indices":(0..n).collect::<Vec<_>>(),"messages_removed":0}),
-        );
+        info["routing_decision"] = plan.decision;
+        info["routes"] = json!(candidates);
+        info["max_completion_tokens"] = json!(max);
+        info["maximum_hold_micro_gbp"] = json!(maximum);
+        return response(200, info);
     }
     let Ok((gbp, eur, date)) = fx().await else {
         return response(503, json!({"error":"FX unavailable"}));
@@ -283,29 +308,35 @@ pub async fn chat(
         return Err(e);
     }
 
-    let decision = ["X-Channel-Metadata", "X-OpenRouter-Metadata"]
+    let explain = ["X-Channel-Metadata", "X-OpenRouter-Metadata"]
         .iter()
-        .any(|name| req.headers().get(name).ok().flatten().as_deref() == Some("enabled"))
-        .then_some(plan.decision);
+        .any(|name| req.headers().get(name).ok().flatten().as_deref() == Some("enabled"));
+    if explain {
+        info["routing_decision"] = plan.decision
+    } else {
+        info.as_object_mut()
+            .unwrap()
+            .remove("retained_message_indices");
+    }
     let base64 = body["encoding_format"] == "base64";
     let fx = (gbp, eur, date);
     if streaming {
         let (sink, out) = crate::sse::Output::new(path, body, &id)?;
         let db = env.d1("DB")?;
         ctx.wait_until(async move {
-            let result = dispatch(&db, id, prepared, fx, decision, false, false, Some(&sink)).await;
+            let result = dispatch(&db, id, prepared, fx, info, false, false, Some(&sink)).await;
             sink.finish(result).await;
         });
         return Ok(out);
     }
-    dispatch(db, id, prepared, fx, decision, embedding, base64, None).await
+    dispatch(db, id, prepared, fx, info, embedding, base64, None).await
 }
 async fn dispatch(
     db: &D1Database,
     id: String,
     prepared: Vec<(Route, &'static str, Value, Request)>,
     (gbp, eur, date): (f64, f64, String),
-    decision: Option<Value>,
+    info: Value,
     embedding: bool,
     base64: bool,
     sink: Option<&crate::sse::Output>,
@@ -451,8 +482,8 @@ async fn dispatch(
     }
     v.data["usage"]["cost"] = json!(v.nano as f64 / 1e9);
     v.data["channel"] = json!({"request":id,"provider":r.provider,"attempts":attempts,"micro_gbp":amount,"usd_nano":v.nano,"micro_eur":euro});
-    if let Some(decision) = decision {
-        v.data["channel"]["routing_decision"] = decision;
+    if let Value::Object(fields) = info {
+        v.data["channel"].as_object_mut().unwrap().extend(fields)
     }
     let mut out = response(200, v.data)?;
     out.headers_mut().set("X-Channel-Request-Id", &id)?;

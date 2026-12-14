@@ -11,4 +11,5 @@ WHERE k.digest=?1 AND k.disabled=0 AND (k.expires_at IS NULL OR k.expires_at>uni
  AND (p.allowed_providers IS NULL OR ?3 IN (SELECT value FROM json_each(p.allowed_providers)))
  AND (m.models IS NULL OR ?4 IN (SELECT value FROM json_each(m.models)))
  AND NOT EXISTS (SELECT 1 FROM json_each(a.blocked) WHERE value=?3)
- AND coalesce(m.zdr,0)=0 AND coalesce(a.zdr,0)=0 AND coalesce(m.tools,0)=0
+ AND coalesce(m.zdr,0)=0 AND coalesce(a.zdr,0)=0
+ AND (coalesce(m.tools,0)=0 OR (?3 IN ('openai','anthropic') AND ?4 <> 'text-embedding-3-small'))

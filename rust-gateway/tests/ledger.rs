@@ -115,7 +115,16 @@ fn route_policy_intersects_workspace_key_and_network() {
     assert!(!permitted("key", "127.0.0.2", "openai", "gpt-5.4-mini"));
     assert!(!permitted("key", "127.0.0.1", "amazon", "gpt-5.4-mini"));
     assert!(!permitted("key", "127.0.0.1", "openai", "other"));
-    db.execute_batch("UPDATE workspace_model_rules SET zdr=1")
+    db.execute_batch("UPDATE workspace_model_rules SET tools=1, models=NULL")
+        .unwrap();
+    assert!(allowed());
+    assert!(!permitted(
+        "key",
+        "127.0.0.1",
+        "openai",
+        "text-embedding-3-small"
+    ));
+    db.execute_batch("UPDATE workspace_model_rules SET tools=0, zdr=1")
         .unwrap();
     assert!(!allowed());
     db.execute_batch("UPDATE workspace_model_rules SET zdr=0;UPDATE channel_keys SET disabled=1")

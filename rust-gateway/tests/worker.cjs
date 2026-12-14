@@ -36,6 +36,16 @@ const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/ind
  if(u.hostname==='api.frankfurter.dev')return Response.json({base:'USD',rates:{GBP:0.8,EUR:0.9},date:'2026-01-01'});
  if(req.method==='POST'){
    const payload=await req.json();
+   if(payload.tools?.[0]?.name==='lookup'){
+     assert.equal(payload.tool_choice.type,'tool');
+     assert.equal(payload.tool_choice.disable_parallel_tool_use,true);
+     return Response.json({id:'claude-function',model:payload.model,usage:{input_tokens:2,output_tokens:3},content:[{type:'tool_use',id:'x',name:'lookup',input:{item:'demo'}}],stop_reason:'tool_use'});
+   }
+   if(payload.messages?.[1]?.content?.[0]?.type==='tool_use'){
+     assert.deepEqual(payload.messages[1].content[0].input,{item:'demo'});
+     assert.equal(payload.messages[2].content[0].tool_use_id,'x');
+     return Response.json({id:'claude-result',model:payload.model,usage:{input_tokens:3,output_tokens:2},content:[{type:'text',text:'received'}],stop_reason:'end_turn'});
+   }
    if(payload.stream||u.searchParams.get('alt')==='sse'){
      const id='stream-'+(++streamSeq);
      let events;
@@ -226,6 +236,29 @@ await call('routing/settings',settings,client.key,403);
 await call('routing/settings',settings);
 assert.equal((await call('routing/settings')).settings.locked,true);
 const preview=(payload,code=200)=>call('routing/preview',payload,client.key,code);
+const fn={type:'function',function:{name:'lookup',parameters:{type:'object',properties:{item:{type:'string'}}}}};
+const toolBody={...body,model:'claude-haiku-4-5-20251001',tools:[fn],tool_choice:{type:'function',function:{name:'lookup'}},parallel_tool_calls:false};
+assert.deepEqual((await preview({...multi,tools:[fn]})).routes.map(r=>r.provider),['openai']);
+await preview({...toolBody,tools:[fn,fn]},400);
+await preview({...toolBody,temperature:0.2,top_p:0.4},400);
+await preview({...body,messages:[{role:'user',content:[{type:'image_url',image_url:{url:'https://example.test/img'}},{type:'text',text:'question'}]}]},400);
+const compressed=await preview({...body,messages:[{role:'user',content:'£'.repeat(3000)}],plugins:[{id:'context-compression'}]});
+assert.equal(compressed.original_message_bytes,6000);
+assert.ok(compressed.forwarded_message_bytes<=4096);
+assert.deepEqual(compressed.retained_message_indices,[0]);
+assert.deepEqual(calls,[]);
+const firstTool=await call('chat/completions',toolBody,client.key);
+assert.equal(firstTool.choices[0].finish_reason,'tool_calls');
+const history=[...body.messages,firstTool.choices[0].message];
+calls.length=0;
+const beforeInvalid=await balance();
+const missing=await call('chat/completions',{model:toolBody.model,messages:history},client.key,400);
+assert.deepEqual(missing.missing_tool_call_ids,['x']);
+assert.equal(await balance(),beforeInvalid);
+assert.deepEqual(calls,[]);
+const secondTool=await call('chat/completions',{model:toolBody.model,messages:[...history,{role:'tool',tool_call_id:'x',content:'ok'}]},client.key);
+assert.equal(secondTool.choices[0].message.content,'received');
+calls.length=0;
 const automatic=await preview({messages:body.messages});
 assert.equal(automatic.routes[0].provider,'google');
 assert.ok(automatic.routing_decision.price_comparison[0].estimated_cost_usd_nano>0);
