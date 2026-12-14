@@ -142,7 +142,7 @@ pub async fn chat(
                 if p.routes.is_empty() {
                     return response(
                         400,
-                        json!({"error":"No route supports the requested parameters"}),
+                        json!({"error":"No eligible provider","message":"No route supports the requested parameters"}),
                     );
                 }
                 p

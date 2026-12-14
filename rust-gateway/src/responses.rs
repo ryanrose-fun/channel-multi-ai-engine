@@ -62,7 +62,11 @@ pub(super) fn function(item: &V, turns: &mut Vec<V>) -> Result<bool, &'static st
         return Ok(false);
     }
     if item.get("status").is_some_and(|s| s != "completed") {
-        return Err("Only completed function calls and results can be replayed");
+        return Err(if item["type"] == "function_call_output" {
+            "Only completed function results can be replayed"
+        } else {
+            "Only completed function calls can be replayed"
+        });
     }
     if item["type"] == "function_call_output" {
         let content = text(&item["output"], &["input_text"], "\n")?;

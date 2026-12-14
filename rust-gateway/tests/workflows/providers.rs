@@ -546,3 +546,6 @@ fn filtered_prompts_and_partial_tool_streams() {
         }
     }
 }
+
+#[path = "tools.rs"]
+mod tools;

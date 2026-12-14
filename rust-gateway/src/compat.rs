@@ -31,6 +31,11 @@ fn text(value: &Value, types: &[&str], separator: &str) -> Result<String, &'stat
 
 pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
     let messages = path == "/v1/messages";
+    if !messages && b.get("previous_response_id").is_some() {
+        return Err(
+            "Responses are stateless. Include the previous output in input instead of previous_response_id.",
+        );
+    }
     let fields = if messages {
         [
             "model",
