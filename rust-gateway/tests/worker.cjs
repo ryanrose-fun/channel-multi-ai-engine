@@ -22,9 +22,9 @@ for(const f of readdirSync('migrations').filter(n=>n.endsWith('.sql')).sort()){
 }
 await db.prepare("INSERT INTO wallets(agency,available) VALUES('work',50000)").run();
 await db.prepare("INSERT INTO channel_keys(digest,agency) VALUES(?,'work')").bind(digest(key)).run();
-async function call(path,body,token=key,status=200){
- const res=await mf.dispatchFetch('https://local.test/v1/'+path,{method:body?'POST':'GET',body:JSON.stringify(body),headers:{authorization:'Bearer '+token,'Content-Type':'application/json'}});
- const text=await res.text();console.log(path,res.status);assert.equal(res.status,status,text.slice(0,260));return path.includes('csv')?text:JSON.parse(text)
+async function call(path,body,token=key,status=200,headers={},method=body?'POST':'GET'){
+ const res=await mf.dispatchFetch('https://local.test/v1/'+path,{method,body:JSON.stringify(body),headers:{authorization:'Bearer '+token,'Content-Type':'application/json',...headers}});
+ const text=await res.text();console.log(path,res.status);assert.equal(res.status,status,text.slice(0,260));return path.includes('csv')||status===204?text:JSON.parse(text)
 }
 const client=await call('clients',{name:'demo'},key,201);
 assert.deepEqual((await call('clients')).clients,['demo']);
@@ -56,5 +56,78 @@ const vector={model:'text-embedding-3-small',input:'abc',dimensions:1,encoding_f
 assert.equal((await call('embeddings',vector,client.key)).data[0].embedding,'AACAPw==');
 await call('embeddings',{...vector,provider:{zdr:true}},client.key,400);
 await call('chat/completions',vector,client.key,400);
+const turn=await call('responses',{model:body.model,input:'hello',store:false},client.key);
+assert.equal(turn.output[0].content[0].text,'ok');
+assert.equal(turn.usage.total_tokens,24);
+await call('responses',{model:body.model,input:[...body.messages,...turn.output,...body.messages]},client.key);
+await call('responses',{model:body.model,input:'hello',store:true},client.key,400);
+assert.equal((await call('messages',{...body,max_tokens:5},key,403)).error.type,'permission_error');
+const msg=await mf.dispatchFetch('https://local.test/v1/messages',{method:'POST',headers:{'x-api-key':client.key,'Content-Type':'application/json'},body:JSON.stringify({...body,max_tokens:5})});
+assert.equal(msg.status,200);
+assert.equal((await msg.json()).content[0].text,'ok');
+const preset={slug:'short',config:{model:body.model,max_tokens:8}};
+await call('presets',preset,client.key,403);
+await call('presets',preset);
+const first=(await call('presets/short/revisions')).data[0];
+await call('presets',{...preset,config:{...preset.config,max_tokens:20}});
+await call('presets/short/restore',{revision:first.id});
+assert.deepEqual((await call('presets?slug=short')).data,preset);
+assert.equal((await call('presets/short/revisions')).data.length,3);
+await call('chat/completions',{model:'@preset/short',messages:body.messages},client.key);
+await call('chat/completions',{preset:'short',messages:body.messages,max_tokens:9},client.key,400);
+await call('chat/completions',{preset:'missing',messages:body.messages},client.key,404);
+await db.prepare("INSERT INTO openrouter_models(id,name,metadata,fetched_at) VALUES('a','one','{}','2026-01-01'),('b','two','{}','2026-01-01')").run();
+await db.prepare("INSERT INTO openrouter_model_metrics(id,weekly_usage,observed_at) VALUES('a',7,'2026-01-03'),('b',10,'2026-01-02')").run();
+const ranked=await call('rankings',undefined,client.key);
+assert.deepEqual(ranked.data.map(r=>[r.rank,r.model]),[[1,'b'],[2,'a']]);
+assert.equal(ranked.as_of,'2026-01-03');
+await call('rankings?window=7d&window=7d',undefined,key,400);
+await call('rankings',undefined,'invalid',401);
+const batch={requests:[{custom_id:'one',body}]}, idem={'Idempotency-Key':'demo'};
+const submit=(token,data=batch,status=201)=>call('batches',data,token,status,idem);
+await call('batches',batch,key,400);
+const [left,right]=await Promise.all([submit(key),submit(key)]);
+assert.equal(left.id,right.id);
+const job=await submit(client.key);
+assert.notEqual(job.id,left.id);
+await submit(client.key,{requests:[{custom_id:'two',body}]},409);
+await submit(client.key,{requests:[...batch.requests,...batch.requests]},400);
+assert.equal((await call('batches',undefined,client.key)).data.length,1);
+assert.equal((await call('batches')).data.length,2);
+await call('batches/'+left.id,undefined,client.key,404);
+await call('batches/'+job.id+'/results',undefined,client.key,202);
+assert.equal((await call('batches/'+job.id+'/cancel',{},client.key)).status,'cancelled');
+assert.equal((await call('batches/'+job.id)).status,'cancelled');
+await call('presets?slug=short',undefined,key,200,{},'DELETE');
+await call('presets/short/revisions',undefined,key,404);
+const upload={filename:'demo.txt',mime_type:'text/plain',content:'£'};
+await call('files',upload,client.key,403);
+await call('files',{...upload,filename:'../bad'},key,400);
+const file=await call('files',upload,key,201);
+assert.equal(file.size_bytes,2);
+assert.equal((await call('files/'+file.id)).content,upload.content);
+assert.equal((await call('files')).data.length,1);
+await call('files/'+file.id,undefined,key,204,{},'DELETE');
+await call('files/'+file.id,undefined,key,404);
+await call('containers',{network:'public'},key,400);
+const box=await call('containers',{network:'none'},key,201);
+assert.equal(box.status,'not_started');
+const dir='containers/'+box.id+'/files';
+const artifact=await call(dir,{name:'out.txt',content:'result'},key,201);
+assert.equal((await call(dir+'/'+artifact.id)).content,'result');
+await call(dir+'/'+artifact.id,undefined,key,200,{},'DELETE');
+await call(dir+'/'+artifact.id,undefined,key,404);
+for(const [path,settings] of [['private-endpoints',{model:'one',name:'test',weight:20}],['broadcasts/destinations',{events:['credit.low']}]]){
+ const entry={...settings,url:'https://example.org/test'};
+ await call(path,entry,client.key,403);
+ await call(path,{...entry,url:'https://localhost/test'},key,400);
+ const created=await call(path,entry,key,201);
+ const item=path+'/'+created.id;
+ assert.equal((await call(item)).url,entry.url);
+ assert.equal((await call(item,{enabled:false},key,200,{},'PATCH')).enabled,false);
+ assert.equal((await call(path)).data[0].enabled,false);
+ await call(item,undefined,key,200,{},'DELETE');
+ await call(item,undefined,key,404);
+}
 }finally{await mf.dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1})

@@ -14,6 +14,13 @@ development only; production bindings and secrets are not configured here.
 | `GET /v1/openapi.json` | Returns an OpenAPI 3.1 preview contract for documented Rust preview paths, including membership and invitation routes; omits unimplemented route families; `POST` returns 405 | Rust unit check covers the updated contract; the last local Wrangler check covered the earlier 22-path document; full S1 fixture and breaking-change validation still required |
 | GET /v1/models, /v1/providers, /v1/models/count | Configured direct routes. The /user variants apply key and workspace restrictions. | Local policy tests |
 | POST /v1/chat/completions | Fixture mode or direct text requests to configured providers | Live requests unverified |
+| POST /v1/messages and /v1/responses | Non-streaming text, system instructions, stateless text replay and usage. Messages accepts x-api-key. | Local Worker HTTP |
+| /v1/presets | Management keys can create, inspect, delete, list revisions and restore direct chat presets. Chat requests accept a preset or an @preset/slug model. | Local Worker HTTP |
+| GET /v1/rankings | Authenticated seven-day catalogue snapshot. No tenant usage. | Local Worker HTTP |
+| /v1/batches | Scoped submission with idempotency keys, listing, status, cancellation and result availability. No execution worker. | Local Worker HTTP |
+| /v1/files | Workspace UTF-8 text upload, listing, download and deletion | Local Worker HTTP |
+| /v1/containers | Expiring records and text artifacts. No code execution. | Local Worker HTTP |
+| /v1/private-endpoints and /v1/broadcasts/destinations | Registration, listing, inspection, enable flag and deletion. No private routing or webhook delivery. | Local Worker HTTP |
 | GET and POST /v1/clients | List clients or create a client with a new key | Worker compile check |
 | GET /v1/activity and /v1/statement | Grouped usage and monthly statements in JSON or CSV | SQLite statement tests |
 | GET /v1/credits | Workspace balances | Worker compile check |

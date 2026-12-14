@@ -2,7 +2,7 @@ use super::{KeyOwner, hex, key_digest};
 use serde_json::{Value, json};
 use worker::*;
 
-fn reply(status: u16, body: Value) -> Result<Response> {
+pub(super) fn reply(status: u16, body: Value) -> Result<Response> {
     let mut r = Response::from_json(&body)?.with_status(status);
     r.headers_mut().set("Cache-Control", "no-store")?;
     Ok(r)
@@ -382,4 +382,53 @@ pub(super) async fn support(req: &mut Request, db: &D1Database, agency: &str) ->
         .run()
         .await?;
     reply(201, json!({"id":id}))
+}
+
+pub(super) async fn rankings(req: &Request, db: &D1Database) -> Result<Response> {
+    if req.method() != Method::Get {
+        return reply(405, json!({"error":"Use GET"}));
+    }
+    let url = req.url()?;
+    let mut windows = url.query_pairs().filter(|(k, _)| k == "window");
+    if windows.next().is_some_and(|(_, v)| v != "7d") || windows.next().is_some() {
+        return reply(
+            400,
+            json!({"error":"Only the 7d public weekly snapshot is available"}),
+        );
+    }
+    let mut rows=db.prepare("SELECT id AS model,weekly_usage,usage_unit,latency_ms,throughput_tps,observed_at FROM openrouter_model_metrics WHERE weekly_usage IS NOT NULL AND weekly_usage>=0 ORDER BY weekly_usage DESC,id LIMIT 100").all().await?.results::<Value>()?;
+    for (i, row) in rows.iter_mut().enumerate() {
+        row["rank"] = json!(i + 1)
+    }
+    let latest = rows
+        .iter()
+        .filter_map(|r| r["observed_at"].as_str())
+        .max()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            chrono::DateTime::from_timestamp_millis(Date::now().as_millis() as i64)
+                .unwrap()
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        });
+    reply(
+        200,
+        json!({"data":rows,"as_of":latest,"window":"7d","source":"OpenRouter public catalogue metrics","privacy":"Channel tenant usage is not included"}),
+    )
+}
+
+pub(super) fn new_id(prefix: &str) -> Result<String> {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).map_err(|_| Error::RustError("Randomness unavailable".into()))?;
+    b[6] = (b[6] & 15) | 64;
+    b[8] = (b[8] & 63) | 128;
+    let h = hex(&b);
+    Ok(format!(
+        "{prefix}_{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    ))
 }

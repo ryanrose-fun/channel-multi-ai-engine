@@ -1,6 +1,15 @@
 #![recursion_limit = "256"]
 
+#[cfg(target_arch = "wasm32")]
+mod batches;
+pub mod compat;
+#[cfg(target_arch = "wasm32")]
+mod destinations;
 pub mod embeddings;
+#[cfg(target_arch = "wasm32")]
+mod files;
+#[cfg(target_arch = "wasm32")]
+mod presets;
 pub mod provider;
 
 #[cfg(target_arch = "wasm32")]
@@ -157,6 +166,25 @@ fn rust_openapi_document() -> Value {
             "/v1/keys/{id}":{"parameters":key_path_parameter,"get":{"tags":["Keys"],"summary":"Read a workspace client key","description":"Key metadata includes cap and disabled state plus lifetime spent_micro_gbp, held_micro_gbp, settled_requests and pending_requests. Amounts use GBP millionths. Settled spend sums actual charges; holds sum unsettled reservation maximums. Counts include zero-cost settlements. Counters remain attached to the key across disable/re-enable and are workspace scoped.","security":secured,"responses":{"200":{"description":"Key metadata and usage summary","content":{"application/json":{"schema":{"type":"object","required":["data"],"properties":{"data":{"$ref":"#/components/schemas/KeyUsageRecord"}}}}}},"401":{"description":"Invalid workspace key"},"403":{"description":"Workspace management key required"},"404":{"description":"Unknown key"}}},"post":{"tags":["Keys"],"summary":"Set relative expiry","security":secured,"requestBody":json_request(&[],json!({"days":{"type":"integer","minimum":1,"maximum":365}})),"responses":{"200":{"description":"Key updated","content":api_json},"400":{"description":"Invalid update"},"401":{"description":"Invalid workspace key"},"403":{"description":"Workspace management key required"},"404":{"description":"Unknown or expired key"}}},"patch":{"tags":["Keys"],"summary":"Set relative or absolute expiry, clear expiry, or disable/re-enable a key","description":"For expiry, supply days or expires_at, never both. expires_at must be a canonical future UTC timestamp within 365 days; expires_at:null clears expiry. Omitting both expiry fields leaves expiry unchanged.","security":secured,"requestBody":json_request(&[],json!({"days":{"type":"integer","minimum":1,"maximum":365},"expires_at":{"type":["string","null"],"format":"date-time","pattern":"^\\\\d{4}-\\\\d{2}-\\\\d{2}T\\\\d{2}:\\\\d{2}:\\\\d{2}Z$"},"disabled":{"type":"boolean"}})),"responses":{"200":{"description":"Key updated; includes ok true","content":{"application/json":{"schema":{"type":"object","required":["ok"],"properties":{"ok":{"const":true}}}}}},"400":{"description":"Invalid update or conflicting/invalid expiry"},"401":{"description":"Invalid workspace key"},"403":{"description":"Workspace management key required"},"404":{"description":"Unknown or expired key"}}},"delete":{"tags":["Keys"],"summary":"Revoke a workspace client key","security":secured,"responses":{"200":{"description":"Key revoked","content":api_json},"401":{"description":"Invalid workspace key"},"403":{"description":"Workspace management key required"},"404":{"description":"Unknown key"}}}},
             "/v1/account/workspaces":{"get":{"tags":["Account workspaces"],"summary":"List workspaces for the signed-in account","description":"Requires only the __Host-channel session cookie; Authorization headers are rejected. Includes the default workspace and account workspaces, each with key count and settled spend.","security":account_session_secured,"responses":{"200":{"description":"Workspace list and selected agency","content":api_json},"401":{"description":"Sign in with your account"}}},"post":{"tags":["Account workspaces"],"summary":"Create a workspace or select/reset the active workspace","description":"Requires only the __Host-channel session cookie. Send {name} to atomically create a wallet and account workspace, or {agency} to select an owned workspace; selecting the account agency resets to the default workspace.","security":account_session_secured,"requestBody":{"required":true,"content":{"application/json":{"schema":{"oneOf":[{"type":"object","required":["name"],"properties":{"name":{"type":"string","maxLength":80}}},{"type":"object","required":["agency"],"properties":{"agency":{"type":"string"}}}]}}}},"responses":{"200":{"description":"Workspace selected/reset; body is {ok:true}","content":api_json},"201":{"description":"Workspace created; body is {agency}","content":api_json},"400":{"description":"Invalid workspace name or selection"},"401":{"description":"Sign in with your account"},"404":{"description":"Unknown workspace"},"409":{"description":"Workspace name already exists"}}}},
             "/v1/account/workspaces/{id}":{"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"get":{"tags":["Account workspaces"],"summary":"Read an owned workspace","security":account_session_secured,"responses":{"200":{"description":"Workspace summary including key count and settled spend","content":api_json},"401":{"description":"Sign in with your account"},"404":{"description":"Unknown workspace"}}},"patch":{"tags":["Account workspaces"],"summary":"Rename an owned workspace","description":"Only {name} is accepted. The default workspace has a fixed name.","security":account_session_secured,"requestBody":json_request(&["name"],json!({"name":{"type":"string","maxLength":80}})),"responses":{"200":{"description":"Workspace renamed; body includes agency and name","content":api_json},"400":{"description":"Invalid name or fixed default workspace"},"401":{"description":"Sign in with your account"},"404":{"description":"Unknown workspace"},"409":{"description":"Workspace name already exists"}}}},
+            "/v1/messages":{"post":{"summary":"Non-streaming text messages","security":secured,"responses":{"200":{"description":"Text result with usage and receipt","content":api_json}}}},
+            "/v1/responses":{"post":{"summary":"Non-streaming text responses","security":secured,"responses":{"200":{"description":"Text result with usage and receipt","content":api_json}}}},
+            "/v1/files":{"get":{"summary":"GET Workspace text files","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"post":{"summary":"POST Workspace text files","security":secured,"responses":{"201":{"description":"Success","content":api_json}}}},
+            "/v1/files/{id}":{"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"get":{"summary":"GET Workspace text file","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"delete":{"summary":"DELETE Workspace text file","security":secured,"responses":{"204":{"description":"Success"}}}},
+            "/v1/containers":{"post":{"summary":"POST Register an isolated container without starting execution","security":secured,"responses":{"201":{"description":"Success","content":api_json}}}},
+            "/v1/containers/{id}/files":{"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"post":{"summary":"POST Save container artifact","security":secured,"responses":{"201":{"description":"Success","content":api_json}}}},
+            "/v1/containers/{id}/files/{artifact}":{"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}},{"name":"artifact","in":"path","required":true,"schema":{"type":"string"}}],"get":{"summary":"GET Container artifact","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"delete":{"summary":"DELETE Container artifact","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
+            "/v1/private-endpoints":{"get":{"summary":"GET Private endpoint configuration only","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"post":{"summary":"POST Private endpoint configuration only","security":secured,"responses":{"201":{"description":"Success","content":api_json}}}},
+            "/v1/private-endpoints/{id}":{"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"get":{"summary":"GET Private endpoint configuration only","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"patch":{"summary":"PATCH Private endpoint configuration only","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"delete":{"summary":"DELETE Private endpoint configuration only","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
+            "/v1/broadcasts/destinations":{"get":{"summary":"GET Broadcast configuration without delivery","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"post":{"summary":"POST Broadcast configuration without delivery","security":secured,"responses":{"201":{"description":"Success","content":api_json}}}},
+            "/v1/broadcasts/destinations/{id}":{"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"get":{"summary":"GET Broadcast configuration without delivery","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"patch":{"summary":"PATCH Broadcast configuration without delivery","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"delete":{"summary":"DELETE Broadcast configuration without delivery","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
+            "/v1/batches":{"get":{"summary":"List scoped batches","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"post":{"summary":"Queue a batch with Idempotency-Key","security":secured,"responses":{"201":{"description":"Success","content":api_json}}}},
+            "/v1/batches/{id}":{"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"get":{"summary":"Read a batch","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
+            "/v1/batches/{id}/cancel":{"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"post":{"summary":"Cancel a queued batch","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
+            "/v1/batches/{id}/results":{"parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string"}}],"get":{"summary":"Read result availability","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
+            "/v1/rankings":{"get":{"summary":"Weekly public catalogue rankings","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
+            "/v1/presets":{"get":{"summary":"Read workspace presets","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"post":{"summary":"Save a direct model preset","security":secured,"responses":{"200":{"description":"Success","content":api_json}}},"delete":{"summary":"Delete preset by slug","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
+            "/v1/presets/{slug}/revisions":{"parameters":[{"name":"slug","in":"path","required":true,"schema":{"type":"string"}}],"get":{"summary":"List saved revisions","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
+            "/v1/presets/{slug}/restore":{"parameters":[{"name":"slug","in":"path","required":true,"schema":{"type":"string"}}],"post":{"summary":"Restore a preset revision","security":secured,"responses":{"200":{"description":"Success","content":api_json}}}},
             "/v1/embeddings":{"post":{"summary":"Embed one to 64 text inputs","security":secured,"responses":{"200":{"description":"Embedding vectors and receipt","content":api_json}}}},
             "/v1/chat/completions":{"post":{"tags":["Fixture inference"],"summary":"Run direct text chat or the synthetic fixture","description":"Direct calls require CHANNEL_LIVE_PROVIDERS=enabled and a configured model from /v1/models/user. When CHANNEL_FIXTURE_MODE=enabled, accepts non-streaming channel/test-fixture chat and recognizes channel/free. The free pool is currently empty and returns no_free_route before reservation. Fixture completions make no provider call, settles a synthetic 1 micro-GBP charge, and returns a synthetic receipt. Do not use as production inference.","security":secured,"requestBody":json_request(&["model","messages"],json!({"model":{"type":"string"},"max_tokens":{"type":"integer","minimum":1,"maximum":256},"max_completion_tokens":{"type":"integer","minimum":1,"maximum":256},"messages":{"type":"array","items":{"type":"object"}},"stream":{"const":false}})),"responses":{"200":{"description":"Completion and receipt","content":api_json},"400":{"description":"Invalid fixture request"},"401":{"description":"Invalid client key"},"402":{"description":"Insufficient credit or key spend cap exceeded"},"403":{"description":"Client key required"},"502":{"description":"Provider failure. Inspect billing_status before retrying."},"503":{"description":"No free route is available, fixture is disabled, or a real provider adapter is unavailable"}}}},
             "/v1/checkout":{"get":{"tags":["Preview"],"summary":"Read a checkout order status","description":"Fail-closed preview: no Revolut adapter is configured. A known order cannot be verified and returns 503; no payment is completed.","security":workspace_secured,"parameters":[{"name":"order","in":"query","required":true,"schema":{"type":"string"}}],"responses":{"404":{"description":"Unknown workspace order"},"503":{"description":"Revolut adapter unavailable"}}},"post":{"tags":["Preview"],"summary":"Create a top-up checkout","description":"Validates amount and configuration, then returns 503 because no Revolut adapter exists. It does not create an order or add credit.","security":workspace_secured,"requestBody":json_request(&["credit_pence"],json!({"credit_pence":{"type":"integer","minimum":2000,"maximum":100000}})),"responses":{"400":{"description":"Invalid amount"},"401":{"description":"Invalid key"},"403":{"description":"Workspace management key required"},"503":{"description":"Revolut adapter unavailable; no order created"}}}},
@@ -2898,7 +2926,10 @@ async fn fixture_chat(
     path: &str,
 ) -> worker::Result<Option<worker::Response>> {
     use worker::*;
-    if !matches!(path, "/v1/chat/completions" | "/v1/embeddings") {
+    if !matches!(
+        path,
+        "/v1/chat/completions" | "/v1/embeddings" | "/v1/messages" | "/v1/responses"
+    ) {
         return Ok(None);
     }
     if req.method() != Method::Post {
@@ -2916,31 +2947,47 @@ async fn fixture_chat(
             return Ok(Some(response));
         }
     };
-    let direct = body["model"].as_str().is_some_and(|m| {
-        provider::ROUTES
-            .iter()
-            .any(|r| m == r.model || m == format!("{}/{}", r.provider, r.model))
-    });
-    if (path == "/v1/embeddings")
-        != matches!(
-            body["model"].as_str(),
-            Some(embeddings::MODEL | "openai/text-embedding-3-small")
-        )
-    {
-        return Ok(Some(
-            Response::from_json(&json!({"error":"Invalid model for endpoint"}))?.with_status(400),
-        ));
+
+    if matches!(path, "/v1/messages" | "/v1/responses") {
+        let limit = body["max_output_tokens"].as_u64();
+        let mut response = match compat::request(path, &body) {
+            Ok(chat) => inference(req, env, path, chat).await?.unwrap(),
+            Err(e) => Response::from_json(&json!({"error":e}))?.with_status(400),
+        };
+        let status = response.status_code();
+        let data = compat::reply(
+            path,
+            status,
+            response.json().await?,
+            limit,
+            Date::now().as_millis() / 1000,
+        );
+        let mut out = Response::from_json(&data)?.with_status(status);
+        for name in ["x-channel-request-id", "retry-after", "x-should-retry"] {
+            if let Some(v) = response.headers().get(name)? {
+                out.headers_mut().set(name, &v)?;
+            }
+        }
+        out.headers_mut().set("Cache-Control", "no-store")?;
+        return Ok(Some(out));
     }
-    if !direct && let Err(error) = fixture_chat_request(&body) {
-        let mut response = Response::from_json(&error.body)?.with_status(error.status);
-        response.headers_mut().set("Cache-Control", "no-store")?;
-        return Ok(Some(response));
-    }
-    let Some(token) = req
-        .headers()
-        .get("Authorization")?
-        .and_then(|header| header.strip_prefix("Bearer ").map(str::to_owned))
-    else {
+    inference(req, env, path, body).await
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn inference(
+    req: &worker::Request,
+    env: &worker::Env,
+    path: &str,
+    body: Value,
+) -> worker::Result<Option<worker::Response>> {
+    use worker::*;
+    let auth = req.headers().get("Authorization")?;
+    let Some(token) = (match auth {
+        Some(header) => header.strip_prefix("Bearer ").map(str::to_owned),
+        None if path == "/v1/messages" => req.headers().get("x-api-key")?,
+        _ => None,
+    }) else {
         let mut response =
             Response::from_json(&json!({"error":"A valid Channel key is required"}))?
                 .with_status(401);
@@ -2964,7 +3011,7 @@ async fn fixture_chat(
     let digest = key_digest(&token);
     let db = env.d1("DB")?;
     let owner: Option<KeyOwner> = db
-        .prepare("SELECT agency,client,expires_at,disabled FROM channel_keys WHERE digest=? AND client IS NOT NULL AND disabled=0 AND (expires_at IS NULL OR expires_at>unixepoch())")
+        .prepare("SELECT agency,client,expires_at,disabled FROM channel_keys WHERE digest=? AND disabled=0 AND (expires_at IS NULL OR expires_at>unixepoch())")
         .bind_refs([&D1Type::Text(&digest)])?
         .first(None)
         .await?;
@@ -2981,6 +3028,33 @@ async fn fixture_chat(
         response.headers_mut().set("Cache-Control", "no-store")?;
         return Ok(Some(response));
     };
+
+    let mut body = body;
+    if path != "/v1/embeddings" {
+        if let Some(r) = presets::apply(&db, &owner.agency, &mut body).await? {
+            return Ok(Some(r));
+        }
+    }
+    let direct = body["model"].as_str().is_some_and(|m| {
+        provider::ROUTES
+            .iter()
+            .any(|r| m == r.model || m == format!("{}/{}", r.provider, r.model))
+    });
+    if (path == "/v1/embeddings")
+        != matches!(
+            body["model"].as_str(),
+            Some(embeddings::MODEL | "openai/text-embedding-3-small")
+        )
+    {
+        return Ok(Some(
+            Response::from_json(&json!({"error":"Invalid model for endpoint"}))?.with_status(400),
+        ));
+    }
+    if !direct && let Err(error) = fixture_chat_request(&body) {
+        let mut response = Response::from_json(&error.body)?.with_status(error.status);
+        response.headers_mut().set("Cache-Control", "no-store")?;
+        return Ok(Some(response));
+    }
     if direct {
         return live::chat(req, env, &db, &owner.agency, client, &digest, &body)
             .await
@@ -3293,7 +3367,14 @@ async fn key_management(
     if !matches!(
         path,
         "/v1/clients" | "/v1/statement" | "/v1/activity" | "/v1/credits" | "/v1/support"
-    ) && path != "/v1/keys"
+    ) && !destinations::matches(path)
+        && !files::matches(path)
+        && path != "/v1/rankings"
+        && path != "/v1/presets"
+        && path != "/v1/batches"
+        && !path.starts_with("/v1/batches/")
+        && !path.starts_with("/v1/presets/")
+        && path != "/v1/keys"
         && !path.starts_with("/v1/keys/")
     {
         return Ok(None);
@@ -3380,8 +3461,13 @@ async fn key_management(
             return Ok(Some(unauthorized()?));
         }
     }
+    if path == "/v1/batches" || path.starts_with("/v1/batches/") {
+        return batches::handle(req, &db, &owner, path).await.map(Some);
+    }
     if path == "/v1/statement" {
         return exports::statement(req, &db, &owner).await.map(Some);
+    } else if path == "/v1/rankings" {
+        return exports::rankings(req, &db).await.map(Some);
     }
     if owner.client.is_some() {
         let mut response = Response::from_json(&json!({"error":"Use a workspace management key"}))?
@@ -3390,6 +3476,19 @@ async fn key_management(
         return Ok(Some(response));
     }
 
+    if destinations::matches(path) {
+        return destinations::handle(req, &db, &owner.agency, path)
+            .await
+            .map(Some);
+    }
+    if files::matches(path) {
+        return files::handle(req, &db, &owner.agency, path).await.map(Some);
+    }
+    if path == "/v1/presets" || path.starts_with("/v1/presets/") {
+        return presets::manage(req, &db, &owner.agency, path)
+            .await
+            .map(Some);
+    }
     if path == "/v1/credits" {
         return exports::credits(&db, &owner.agency).await.map(Some);
     }
@@ -3916,14 +4015,12 @@ mod tests {
         );
         assert!(response.body["paths"].get("/scim/v2/Users").is_some());
         assert!(response.body["paths"]["/v1/embeddings"]["post"]["security"].is_array());
-        for unsupported in [
-            "/v1/responses",
-            "/v1/messages",
-            "/v1/batches",
-            "/v1/rankings",
-        ] {
-            assert!(response.body["paths"].get(unsupported).is_none());
+        for path in ["/v1/messages", "/v1/responses"] {
+            assert!(response.body["paths"][path]["post"]["security"].is_array());
         }
+        assert!(response.body["paths"]["/v1/rankings"]["get"]["security"].is_array());
+        assert!(response.body["paths"]["/v1/batches"]["post"]["security"].is_array());
+        assert!(response.body["paths"].get("/v1/not-implemented").is_none());
         assert_eq!(
             response.body["paths"]["/v1/models"]["get"]["security"],
             json!([])
