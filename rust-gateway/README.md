@@ -1,8 +1,10 @@
 # Channel Rust gateway preview
 
-This is the Rust/Cloudflare Workers migration workspace. It is a local preview,
-not the production gateway. The D1 binding in `wrangler.toml` is for local
-development only; production bindings and secrets are not configured here.
+The root `wrangler.gateway.json` builds this Worker and the Rust dashboard.
+The separate `wrangler.toml` in this folder is for local API development.
+Configure your own bindings and secrets before deployment. Login and signup
+share a ten-attempt window per minute in D1. The root configuration also
+checks the Cloudflare AUTH_LIMIT binding before writing to D1.
 
 ## Current route coverage
 

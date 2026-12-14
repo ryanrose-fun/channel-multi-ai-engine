@@ -6,14 +6,13 @@ inference endpoints, tools, usage records and workspace controls.
 
 ## What is in this repository
 
-- A JavaScript gateway and Cloudflare Workers configuration using D1 and R2
+- A Rust gateway in `rust-gateway/` and Cloudflare Workers configuration using D1 and R2
   bindings.
 - A growing set of API and workflow scenario scripts in the repository root.
 - Static API and developer documentation in `cloudflare-public/docs/`.
 - A Rust public catalogue Worker in `channel-site/`. The site build uses
   `worker-build` and the browser WebAssembly toolchain described below.
-- An experimental Rust Worker in `rust-gateway/`. It is a partial preview,
-  not a feature-complete replacement for the JavaScript gateway.
+- A legacy JavaScript implementation retained during scenario migration.
 
 The feature list is aspirational in places. Read the docs and tests for the
 current contract; a route or page existing does not mean the feature is
@@ -37,7 +36,7 @@ Tests use a local provider fixture. The optional `-- --openai-pilot` flag
 reads a credential from standard input, fetches a live exchange rate, makes
 a billable OpenAI request and writes `openai-pilot-statement.json`.
 
-The JavaScript Worker uses Cloudflare Workers APIs and D1. Install Node.js and
+The Rust Worker uses Cloudflare Workers APIs and D1. Install the Rust WebAssembly prerequisites, worker-build, Node.js and
 the Wrangler CLI, set up a local D1 database, then run Wrangler against
 `wrangler.gateway.json`. Replace the example database and bucket names/IDs with
 your own local resources before starting. Never commit account IDs, API tokens,
@@ -50,7 +49,7 @@ npx wrangler dev --config wrangler.gateway.json
 
 The root `test-*.mjs` and `workflow-*.mjs` files are scenario scripts. Inspect
 each script's setup before running it; some expect a local service and fixture
-environment. The Rust preview has separate setup and coverage notes in
+environment. The Rust Worker has separate setup and coverage notes in
 [`rust-gateway/README.md`](rust-gateway/README.md).
 
 ## Documentation

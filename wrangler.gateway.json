@@ -1,6 +1,6 @@
 {
   "name": "open-multi-model-gateway-api",
-  "build": {"command":"cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site -- --dashboard"},
+  "build": {"command":"cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site -- --dashboard && cd rust-gateway && worker-build --release"},
   "d1_databases": [
     {
       "binding": "DB",
@@ -11,7 +11,7 @@
   ],
   "r2_buckets": [{"binding":"MODEL_FILES","bucket_name":"replace-with-your-model-files-bucket"}],
   "vars": {"GEMINI_FLASH_LITE_35_ENABLED":"true"},
-  "main": "gateway.mjs",
+  "main": "rust-gateway/build/index.js",
   "compatibility_date": "2025-09-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {

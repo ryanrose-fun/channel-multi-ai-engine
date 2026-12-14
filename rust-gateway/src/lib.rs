@@ -1788,6 +1788,13 @@ async fn account_auth_route(
         .get("CF-Connecting-IP")?
         .unwrap_or_else(|| "local".to_owned());
     let rate_key = key_digest(&format!("channel-account-auth:{ip}"));
+    // Reject bursts at the edge before touching D1. Local workers without
+    // the edge binding still enforce the shared login and signup window.
+    if let Ok(limiter) = env.rate_limiter("AUTH_LIMIT")
+        && !limiter.limit(rate_key.clone()).await?.success
+    {
+        return Ok(Some(finish(json!({"error":"Try again in a minute"}), 429)?));
+    }
     let attempts: Option<i32> = db
         .prepare(include_str!("auth-counter.sql"))
         .bind_refs([&D1Type::Text(&rate_key)])?
