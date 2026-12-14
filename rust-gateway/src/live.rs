@@ -26,7 +26,11 @@ pub fn configured(env: &Env) -> Vec<Route> {
         .iter()
         .copied()
         .filter(|r| {
-            r.rate(when).is_some()
+            (r.model != provider::FLASH_LITE_35
+                || env
+                    .var("GEMINI_FLASH_LITE_35_ENABLED")
+                    .is_ok_and(|v| v.to_string() == "true"))
+                && r.rate(when).is_some()
                 && env
                     .secret(r.secret)
                     .is_ok_and(|k| !k.to_string().trim().is_empty())

@@ -190,6 +190,7 @@ pub struct Route {
     pub url: &'static str,
     pub hold: i64,
 }
+pub const FLASH_LITE_35: &str = "gemini-3.5-flash-lite";
 pub const ROUTES: &[Route] = &[
     Route {
         provider: "openai",
@@ -254,6 +255,13 @@ pub const ROUTES: &[Route] = &[
         url: "https://api.openai.com/v1/embeddings",
         hold: 2000,
     },
+    Route {
+        provider: "google",
+        model: FLASH_LITE_35,
+        secret: "GEMINI_API_KEY",
+        url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        hold: 10000,
+    },
 ];
 impl Route {
     pub fn supports_stream(self) -> bool {
@@ -262,6 +270,9 @@ impl Route {
     }
     pub fn rate(self, now: DateTime<Utc>) -> Option<&'static str> {
         use chrono::{Datelike, Timelike};
+        if self.model == FLASH_LITE_35 {
+            return Some(self.model);
+        }
         if self.provider != "deepseek"
             || now.weekday().number_from_monday() > 5
             || !matches!(now.hour(),1..=3|6..=9)

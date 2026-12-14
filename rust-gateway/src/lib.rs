@@ -4,6 +4,8 @@
 mod batches;
 #[cfg(target_arch = "wasm32")]
 mod billing;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod catalogue;
 mod chat;
 pub mod compat;
 pub mod conversation;
@@ -94,7 +96,10 @@ fn model_discovery_response(method: &str, path: &str) -> Option<ApiResponse> {
             | "/v1/providers/user"
             | "/v1/routers"
             | "/v1/routers/user"
-    ) || path.starts_with("/v1/models/");
+            | "/v1/embeddings/models"
+            | "/v1/endpoints/zdr"
+    ) || path.starts_with("/v1/models/")
+        || path.starts_with("/v1/model/");
     if !recognized {
         return None;
     }
@@ -1379,80 +1384,99 @@ async fn model_discovery_route(
         "/v1/models/user" | "/v1/providers/user" | "/v1/routers/user"
     );
     let mut routes = live::configured(env);
-    if scoped && method == "GET" {
-        let unauthorized = || {
-            Response::from_json(&json!({"error":"A valid Channel key is required"}))
-                .map(|response| response.with_status(401))
-        };
-        let token = req
-            .headers()
-            .get("Authorization")?
-            .and_then(|header| header.strip_prefix("Bearer ").map(str::to_owned));
-        let Some(token) = token else {
-            return Ok(Some(unauthorized()?));
-        };
-        let Some(key_hex) = token.strip_prefix("ch_") else {
-            return Ok(Some(unauthorized()?));
-        };
-        if key_hex.len() != 64
-            || !key_hex
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-        {
-            return Ok(Some(unauthorized()?));
-        }
-        let digest = key_digest(&token);
-        let db = env.d1("DB")?;
-        let owner: Option<KeyOwner> = db
+    if method == "GET" {
+        if scoped && req.headers().get("Authorization")?.is_none() {
+            let cookie = req.headers().get("Cookie")?;
+            let denied = || {
+                exports::reply(
+                    401,
+                    json!({"error":"Workspace or client credentials required"}),
+                )
+                .map(Some)
+            };
+            let Some(token) = session_token_from_cookie(cookie.as_deref()) else {
+                return denied();
+            };
+            let db = env.d1("DB")?;
+            let Some(agency) = session_workspace(&db, token).await? else {
+                return denied();
+            };
+            let mut permitted = vec![];
+            for r in routes {
+                if db
+                    .prepare(include_str!("workspace-permit.sql"))
+                    .bind_refs([
+                        &D1Type::Text(&agency),
+                        &D1Type::Text(r.provider),
+                        &D1Type::Text(r.model),
+                    ])?
+                    .first::<i32>(Some("allowed"))
+                    .await?
+                    .is_some()
+                {
+                    permitted.push(r)
+                }
+            }
+            routes = permitted;
+        } else if scoped {
+            let unauthorized = || {
+                Response::from_json(&json!({"error":"A valid Channel key is required"}))
+                    .map(|response| response.with_status(401))
+            };
+            let token = req
+                .headers()
+                .get("Authorization")?
+                .and_then(|header| header.strip_prefix("Bearer ").map(str::to_owned));
+            let Some(token) = token else {
+                return Ok(Some(unauthorized()?));
+            };
+            let Some(key_hex) = token.strip_prefix("ch_") else {
+                return Ok(Some(unauthorized()?));
+            };
+            if key_hex.len() != 64
+                || !key_hex
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            {
+                return Ok(Some(unauthorized()?));
+            }
+            let digest = key_digest(&token);
+            let db = env.d1("DB")?;
+            let owner: Option<KeyOwner> = db
             .prepare("SELECT agency,client,expires_at,disabled FROM channel_keys WHERE digest=? AND disabled=0 AND (expires_at IS NULL OR expires_at>unixepoch())")
             .bind_refs([&D1Type::Text(&digest)])?
             .first(None)
             .await?;
-        let Some(owner) = owner else {
-            return Ok(Some(unauthorized()?));
-        };
-        let allowed: Option<String> = db
-            .prepare("SELECT addresses FROM workspace_ip_rules WHERE agency=?")
-            .bind_refs([&D1Type::Text(&owner.agency)])?
-            .first(Some("addresses"))
-            .await?;
-        if let Some(allowed) = allowed {
-            let request_ip = req
-                .headers()
-                .get("CF-Connecting-IP")?
-                .and_then(|ip| ip.parse::<std::net::IpAddr>().ok())
-                .map(|ip| ip.to_string());
-            let ips: Vec<String> = serde_json::from_str(&allowed).unwrap_or_default();
-            if request_ip.is_none_or(|ip| !ips.iter().any(|allowed_ip| allowed_ip == &ip)) {
+            let Some(owner) = owner else {
                 return Ok(Some(unauthorized()?));
-            }
-        }
-        let mut permitted = Vec::new();
-        for r in routes {
-            if live::permitted(req, &db, &digest, r).await? {
-                permitted.push(r)
-            }
-        }
-        routes = permitted;
-    }
-    if method == "GET" && !routes.is_empty() {
-        let models:Vec<_>=routes.iter().map(|r|if r.model==embeddings::MODEL{json!({"id":r.model,"object":"model","owned_by":r.provider,"endpoints":["/v1/embeddings"],"supported_parameters":["dimensions","encoding_format","provider"]})}else{let parameters=r.parameters();json!({"id":r.model,"object":"model","owned_by":r.provider,"endpoints":["/v1/chat/completions","/v1/responses","/v1/messages"],"input_modalities":if r.supports_stream(){vec!["text","image"]}else{vec!["text"]},"supported_parameters":parameters})}).collect();
-        match path {
-            "/v1/models" | "/v1/models/user" => route.body = json!({"object":"list","data":models}),
-            "/v1/models/count" => route.body = json!({"data":{"count":models.len()}}),
-            "/v1/providers" | "/v1/providers/user" => {
-                route.body = json!({"data":routes.iter().map(|r|json!({"slug":r.provider})).collect::<Vec<_>>()})
-            }
-            _ => {
-                if let Some(model) = models
-                    .iter()
-                    .find(|m| m["id"].as_str() == path.strip_prefix("/v1/models/"))
-                {
-                    route.status = 200;
-                    route.body = json!({"data":model})
+            };
+            let allowed: Option<String> = db
+                .prepare("SELECT addresses FROM workspace_ip_rules WHERE agency=?")
+                .bind_refs([&D1Type::Text(&owner.agency)])?
+                .first(Some("addresses"))
+                .await?;
+            if let Some(allowed) = allowed {
+                let request_ip = req
+                    .headers()
+                    .get("CF-Connecting-IP")?
+                    .and_then(|ip| ip.parse::<std::net::IpAddr>().ok())
+                    .map(|ip| ip.to_string());
+                let ips: Vec<String> = serde_json::from_str(&allowed).unwrap_or_default();
+                if request_ip.is_none_or(|ip| !ips.iter().any(|allowed_ip| allowed_ip == &ip)) {
+                    return Ok(Some(unauthorized()?));
                 }
             }
+            let mut permitted = Vec::new();
+            for r in routes {
+                if live::permitted(req, &db, &digest, r).await? {
+                    permitted.push(r)
+                }
+            }
+            routes = permitted;
         }
+
+        let params = req.url()?.query_pairs().into_owned().collect();
+        (route.status, route.body) = catalogue::discover(path, &routes, params, live::now());
     }
     let mut response = Response::from_json(&route.body)?.with_status(route.status);
     if let Some(allow) = route.allow {
@@ -3374,6 +3398,21 @@ async fn key_introspection(
 }
 
 #[cfg(target_arch = "wasm32")]
+async fn session_workspace(db: &worker::D1Database, token: &str) -> worker::Result<Option<String>> {
+    use worker::D1Type;
+    let digest = key_digest(token);
+    db.prepare(
+        "SELECT coalesce(w.agency,s.agency) AS agency FROM sessions s
+            LEFT JOIN workspace_selection x ON x.session=s.digest
+            LEFT JOIN account_workspaces w ON w.agency=x.agency AND w.account=s.agency
+            WHERE s.digest=? AND s.expires>unixepoch()",
+    )
+    .bind_refs([&D1Type::Text(&digest)])?
+    .first::<String>(Some("agency"))
+    .await
+}
+
+#[cfg(target_arch = "wasm32")]
 async fn key_management(
     req: &mut worker::Request,
     env: &worker::Env,
@@ -3451,18 +3490,7 @@ async fn key_management(
             return Ok(Some(unauthorized()?));
         };
 
-        let digest = key_digest(token);
-        let Some(agency) = db
-            .prepare(
-                "SELECT coalesce(w.agency,s.agency) AS agency FROM sessions s
-            LEFT JOIN workspace_selection x ON x.session=s.digest
-            LEFT JOIN account_workspaces w ON w.agency=x.agency AND w.account=s.agency
-            WHERE s.digest=? AND s.expires>unixepoch()",
-            )
-            .bind_refs([&D1Type::Text(&digest)])?
-            .first::<String>(Some("agency"))
-            .await?
-        else {
+        let Some(agency) = session_workspace(&db, token).await? else {
             return Ok(Some(unauthorized()?));
         };
         KeyOwner {

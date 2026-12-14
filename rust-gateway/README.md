@@ -6,6 +6,10 @@ development only; production bindings and secrets are not configured here.
 
 ## Current route coverage
 
+Model lists default to text outputs. Use `output_modalities=all` to include embeddings. Filter by provider, author, modality, endpoint, supported parameters, hosted tools, response format, token limits or prices in USD per million tokens. For example, `/v1/models?strict=true&max_price=1&supported_parameters=tools&sort=pricing-low-to-high` rejects unknown filters and orders matching models by combined prompt and completion price. Counts apply the same filters before pagination.
+
+The optional `gemini-3.5-flash-lite` route requires `GEMINI_FLASH_LITE_35_ENABLED=true` in addition to live provider access and the Gemini secret. Its price is configured separately from Gemini 3.1.
+
 For optional Google or GitHub sign-in, set `CHANNEL_APP_ORIGIN` to the public HTTPS origin without a trailing slash. Register the corresponding callback at `/auth/oauth/google/callback` or `/auth/oauth/github/callback`. Configure the provider's `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` or `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` as Worker secrets. The default origin is the placeholder `https://app.example.com`. Existing members must sign in before linking a new identity.
 
 | Route | Current behaviour | Evidence |
@@ -16,7 +20,8 @@ For optional Google or GitHub sign-in, set `CHANNEL_APP_ORIGIN` to the public HT
 | `GET /v1/tools/datetime` | Returns the same tool definition | Rust unit test |
 | Hosted datetime on Chat Completions, Messages and Responses | Send `{"type":"openrouter:datetime","parameters":{"timezone":"Asia/Kathmandu"}}` as the only tool without streaming. The default timezone is UTC. Preview reports the maximum number of model calls. | Local Worker tests with simulated providers and D1 |
 | `GET /v1/openapi.json` | Returns an OpenAPI 3.1 preview contract for documented Rust preview paths, including membership and invitation routes; omits unimplemented route families; `POST` returns 405 | Rust unit check covers the updated contract; the last local Wrangler check covered the earlier 22-path document; full S1 fixture and breaking-change validation still required |
-| GET /v1/models, /v1/providers, /v1/models/count | Configured direct routes. The /user variants apply key and workspace restrictions. | Local policy tests |
+| GET /v1/models, /v1/providers, /v1/routers, /v1/models/count | Configured direct routes. The /user variants apply key and workspace restrictions for bearer keys and workspace restrictions for account sessions. | Local policy and Worker tests |
+| GET /v1/model/{provider}/{model}, /v1/models/{model}/endpoints, /v1/embeddings/models and /v1/endpoints/zdr | Qualified model details, capabilities, prices and supported endpoints | Native and Worker tests |
 | POST /v1/chat/completions | Fixture mode or direct chat requests to configured providers | Live requests unverified |
 | POST /v1/extractions | Client-key requests with strict object schemas. Invalid provider output returns HTTP 502 with a receipt and retry disabled. | Native schema tests and local Worker billing checks |
 | POST /v1/messages and /v1/responses | Text, inline images, system instructions, client function calls, stateless replay and usage. Responses supports streaming and text formatting. Messages accepts x-api-key and requires non-streaming mode. | Native and local Worker HTTP |
