@@ -26,6 +26,9 @@ development only; production bindings and secrets are not configured here.
 | GET and POST /v1/clients | List clients or create a client with a new key | Worker compile check |
 | GET /v1/activity and /v1/statement | Grouped usage and monthly statements in JSON or CSV | SQLite statement tests |
 | GET /v1/credits | Workspace balances | Worker compile check |
+| GET /v1/logs, /v1/transactions and /v1/generation | Cursor-paginated workspace logs, recent top-ups and receipts scoped to the requesting workspace or client | Local Worker tests with repeated provider IDs |
+| /v1/account/privacy and /v1/security/ips | Account session privacy settings and workspace IP allowlists | Local Worker tests |
+| /v1/guardrails/workspace, /v1/guardrails/providers and /v1/guardrails/keys/{digest} | Manage provider and model restrictions, zero data retention requirements and tool support | Local Worker tests and SQLite routing tests |
 | GET and POST /v1/support | Read and record workspace tickets | Worker compile check |
 | `GET /v1/key` | Validates bearer-key shape, hashes the key, checks D1 ownership and expiry, applies workspace IP allowlists, updates `last_seen`, and returns the existing key-scope shape | Focused local HTTP checks; full frozen K2 acceptance still required |
 | `GET /v1/keys` | Lists client keys and their cap/expiry/disabled metadata for an active workspace management key; rejects disabled management keys with 401 and `Cache-Control: no-store`; validates a single safe offset | Focused local HTTP checks; full frozen K2 acceptance still required |

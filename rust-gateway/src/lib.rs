@@ -15,7 +15,11 @@ pub mod embeddings;
 #[cfg(target_arch = "wasm32")]
 mod files;
 #[cfg(target_arch = "wasm32")]
+mod history;
+#[cfg(target_arch = "wasm32")]
 mod hosting;
+#[cfg(target_arch = "wasm32")]
+mod policy;
 #[cfg(target_arch = "wasm32")]
 mod presets;
 pub mod provider;
@@ -3366,10 +3370,15 @@ async fn key_management(
     path: &str,
 ) -> worker::Result<Option<worker::Response>> {
     use worker::*;
+    if path == "/v1/account/privacy" {
+        return policy::privacy(req, &env.d1("DB")?).await.map(Some);
+    }
     if !matches!(
         path,
         "/v1/clients" | "/v1/statement" | "/v1/activity" | "/v1/credits" | "/v1/support"
-    ) && !destinations::matches(path)
+    ) && !history::matches(path)
+        && !policy::matches(path)
+        && !destinations::matches(path)
         && !files::matches(path)
         && !hosting::matches(path)
         && path != "/v1/routing/settings"
@@ -3402,6 +3411,7 @@ async fn key_management(
     if (is_collection && !matches!(method.as_str(), "GET" | "POST"))
         || (!is_collection
             && !hosting::matches(path)
+            && !policy::matches(path)
             && !matches!(method.as_str(), "GET" | "POST" | "PATCH" | "DELETE"))
     {
         let mut response = Response::from_json(&json!({"error":"Use GET, POST, PATCH or DELETE"}))?
@@ -3424,12 +3434,13 @@ async fn key_management(
         response.headers_mut().set("Cache-Control", "no-store")?;
         Ok(response.with_status(401))
     };
-    if hosting::matches(path) && req.headers().get("Authorization")?.is_none() {
+    let db = env.d1("DB")?;
+    let owner = if req.headers().get("Authorization")?.is_none() {
         let cookie = req.headers().get("Cookie")?;
         let Some(token) = session_token_from_cookie(cookie.as_deref()) else {
             return Ok(Some(unauthorized()?));
         };
-        let db = env.d1("DB")?;
+
         let digest = key_digest(token);
         let Some(agency) = db
             .prepare(
@@ -3444,52 +3455,61 @@ async fn key_management(
         else {
             return Ok(Some(unauthorized()?));
         };
-        return hosting::handle(req, &db, env, &agency, path)
-            .await
-            .map(Some);
-    }
-    let Some(token) = req
-        .headers()
-        .get("Authorization")?
-        .and_then(|header| header.strip_prefix("Bearer ").map(str::to_owned))
-    else {
-        return Ok(Some(unauthorized()?));
-    };
-    let Some(key_hex) = token.strip_prefix("ch_") else {
-        return Ok(Some(unauthorized()?));
-    };
-    if key_hex.len() != 64 || !key_hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Ok(Some(unauthorized()?));
-    }
+        KeyOwner {
+            agency,
+            client: None,
+            expires_at: None,
+            disabled: 0,
+        }
+    } else {
+        let Some(token) = req
+            .headers()
+            .get("Authorization")?
+            .and_then(|header| header.strip_prefix("Bearer ").map(str::to_owned))
+        else {
+            return Ok(Some(unauthorized()?));
+        };
+        let Some(key_hex) = token.strip_prefix("ch_") else {
+            return Ok(Some(unauthorized()?));
+        };
+        if key_hex.len() != 64 || !key_hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Ok(Some(unauthorized()?));
+        }
 
-    let digest = key_digest(&token);
-    let db = env.d1("DB")?;
-    let owner: Option<KeyOwner> = db
+        let digest = key_digest(&token);
+
+        let owner: Option<KeyOwner> = db
         .prepare("SELECT agency,client,expires_at,disabled FROM channel_keys WHERE digest=? AND (expires_at IS NULL OR expires_at>unixepoch())")
         .bind_refs([&D1Type::Text(&digest)])?
         .first(None)
         .await?;
-    let Some(owner) = owner else {
-        return Ok(Some(unauthorized()?));
-    };
-    if owner.disabled != 0 {
-        return Ok(Some(unauthorized()?));
-    }
-    let allowed: Option<String> = db
-        .prepare("SELECT addresses FROM workspace_ip_rules WHERE agency=?")
-        .bind_refs([&D1Type::Text(&owner.agency)])?
-        .first(Some("addresses"))
-        .await?;
-    if let Some(allowed) = allowed {
-        let request_ip = req
-            .headers()
-            .get("CF-Connecting-IP")?
-            .and_then(|ip| ip.parse::<std::net::IpAddr>().ok())
-            .map(|ip| ip.to_string());
-        let ips: Vec<String> = serde_json::from_str(&allowed).unwrap_or_default();
-        if request_ip.is_none_or(|request_ip| !ips.iter().any(|ip| ip == &request_ip)) {
+        let Some(owner) = owner else {
+            return Ok(Some(unauthorized()?));
+        };
+        if owner.disabled != 0 {
             return Ok(Some(unauthorized()?));
         }
+        let allowed: Option<String> = db
+            .prepare("SELECT addresses FROM workspace_ip_rules WHERE agency=?")
+            .bind_refs([&D1Type::Text(&owner.agency)])?
+            .first(Some("addresses"))
+            .await?;
+        if let Some(allowed) = allowed {
+            let request_ip = req
+                .headers()
+                .get("CF-Connecting-IP")?
+                .and_then(|ip| ip.parse::<std::net::IpAddr>().ok())
+                .map(|ip| ip.to_string());
+            let ips: Vec<String> = serde_json::from_str(&allowed).unwrap_or_default();
+            if request_ip.is_none_or(|request_ip| !ips.iter().any(|ip| ip == &request_ip)) {
+                return Ok(Some(unauthorized()?));
+            }
+        }
+        db.prepare("UPDATE channel_keys SET last_seen=unixepoch() WHERE digest=? AND (last_seen IS NULL OR last_seen<unixepoch()-3600)").bind_refs([&D1Type::Text(&digest)])?.run().await?;
+        owner
+    };
+    if history::matches(path) {
+        return history::handle(req, &db, &owner, path).await.map(Some);
     }
     if path == "/v1/batches" || path.starts_with("/v1/batches/") {
         return batches::handle(req, &db, &owner, path).await.map(Some);
@@ -3506,6 +3526,11 @@ async fn key_management(
         return Ok(Some(response));
     }
 
+    if policy::matches(path) {
+        return policy::handle(req, &db, env, &owner.agency, path)
+            .await
+            .map(Some);
+    }
     if path == "/v1/routing/settings" {
         return live::manage(req, env, &db, &owner.agency).await.map(Some);
     }
@@ -3515,7 +3540,6 @@ async fn key_management(
             .map(Some);
     }
     if hosting::matches(path) {
-        db.prepare("UPDATE channel_keys SET last_seen=unixepoch() WHERE digest=? AND (last_seen IS NULL OR last_seen<unixepoch()-3600)").bind_refs([&D1Type::Text(&digest)])?.run().await?;
         return hosting::handle(req, &db, env, &owner.agency, path)
             .await
             .map(Some);
