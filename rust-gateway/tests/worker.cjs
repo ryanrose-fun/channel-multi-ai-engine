@@ -10,10 +10,19 @@ let streamSeq=0,interrupt=false;
 let pauseStream=false,releaseStream;
 const calls=[];
 let fixturePort;
+let scripted;
+const requests=[];
 let oauthEmail='OAuth@Example.invalid',verified=true,challenge;
 const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/index.js'},{type:'CompiledWasm',path:'rust-gateway/build/index_bg.wasm'}],compatibilityDate:'2025-09-01',r2Buckets:['MODEL_FILES'],d1Databases:['DB'],bindings:{CHANNEL_APP_ORIGIN:'https://local.test',GITHUB_CLIENT_ID:'github-id',GITHUB_CLIENT_SECRET:'github-secret',GOOGLE_CLIENT_ID:'google-id',GOOGLE_CLIENT_SECRET:'google-secret',REVOLUT_SECRET:'test',CHANNEL_LIVE_PROVIDERS:'enabled',OPENAI_API_KEY:'mock',ANTHROPIC_API_KEY:'mock',GEMINI_API_KEY:'mock'},outboundService:async req=>{
  const u=new URL(req.url);
  calls.push(u.hostname);
+ if(scripted){
+   requests.push({host:u.hostname,path:u.pathname,method:req.method,body:req.body?JSON.parse(await req.text()):null});
+   const next=scripted.shift();
+   if(!next)throw Error('Unexpected outbound call to '+u.hostname);
+   const opts={status:next.status??200,headers:next.headers};
+   return next.raw!==undefined?new Response(next.raw,opts):Response.json(next.body,opts);
+ }
  if(fixturePort&&u.hostname==='api.openai.com'){
    return fetch('http://127.0.0.1:'+fixturePort+u.pathname,{method:req.method,body:await req.text(),redirect:'error'});
  }
@@ -144,8 +153,11 @@ for(const f of readdirSync('migrations').filter(n=>n.endsWith('.sql')).sort()){
 if(process.argv.includes('--bridge')){
  const lines=require('node:readline').createInterface({input:process.stdin});
  for await(const line of lines){
-  const {sql,args=[],path,method,headers,body,ticks,order,patch,provider}=JSON.parse(line);
-  if(provider){
+  const {sql,args=[],path,method,headers,body,ticks,order,patch,provider,script}=JSON.parse(line);
+  if(script!==undefined){
+   console.log(JSON.stringify({requests:requests.splice(0),remaining:scripted?.length??0}));
+   scripted=script;
+  }else if(provider){
    fixturePort=provider.port;
    openaiStatus=provider.status??200;
    interrupt=provider.interrupt??false;

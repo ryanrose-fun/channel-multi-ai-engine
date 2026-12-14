@@ -1021,3 +1021,6 @@ fn catalogue_support_and_routing_guide() {
 
 #[path = "workflows/previews.rs"]
 mod previews;
+
+#[path = "workflows/providers.rs"]
+mod providers;
