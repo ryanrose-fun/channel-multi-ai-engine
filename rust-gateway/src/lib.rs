@@ -1557,7 +1557,7 @@ async fn workspace_budget_route(
     }
 
     let row: Option<Value> = db
-        .prepare("SELECT b.limit_micro_gbp, strftime('%Y-%m','now') AS month_utc, COALESCE(SUM(CASE WHEN s.request IS NOT NULL AND s.recorded_at >= strftime('%Y-%m-%d %H:%M:%S','now','start of month') AND s.recorded_at < strftime('%Y-%m-%d %H:%M:%S','now','start of month','+1 month') THEN s.actual ELSE 0 END),0) AS used_micro_gbp, COALESCE(SUM(CASE WHEN s.request IS NULL THEN r.maximum ELSE 0 END),0) AS held_micro_gbp FROM workspace_budgets b LEFT JOIN reservations r ON r.agency=b.agency LEFT JOIN settlements s USING(request) WHERE b.agency=? GROUP BY b.agency")
+        .prepare(include_str!("budget-usage.sql"))
         .bind_refs([&D1Type::Text(workspace_id)])?
         .first(None)
         .await?;
@@ -1926,7 +1926,7 @@ async fn account_auth_route(
         .unwrap_or_else(|| "local".to_owned());
     let rate_key = key_digest(&format!("channel-account-auth:{ip}"));
     let attempts: Option<i32> = db
-        .prepare("INSERT INTO auth_rate_limits(rate_key,window_started,attempts) VALUES(?,unixepoch(),1) ON CONFLICT(rate_key) DO UPDATE SET window_started=CASE WHEN auth_rate_limits.window_started<=unixepoch()-60 THEN unixepoch() ELSE auth_rate_limits.window_started END,attempts=CASE WHEN auth_rate_limits.window_started<=unixepoch()-60 THEN 1 ELSE auth_rate_limits.attempts+1 END RETURNING attempts")
+        .prepare(include_str!("auth-counter.sql"))
         .bind_refs([&D1Type::Text(&rate_key)])?
         .first(Some("attempts"))
         .await?;
@@ -3487,11 +3487,8 @@ async fn key_management(
         }
         let offset_value = parsed.expect("validated offset") as f64;
         let rows = db
-            .prepare("SELECT k.digest AS id,k.client,k.expires_at,k.last_seen,k.limit_micro_gbp,k.disabled,COALESCE((SELECT SUM(s.actual) FROM reservations r JOIN settlements s USING(request) WHERE r.key_digest=k.digest),0) AS spent_micro_gbp,COALESCE((SELECT SUM(r.maximum) FROM reservations r LEFT JOIN settlements s USING(request) WHERE r.key_digest=k.digest AND s.request IS NULL),0) AS held_micro_gbp,(SELECT COUNT(*) FROM reservations r JOIN settlements s USING(request) WHERE r.key_digest=k.digest) AS settled_requests,(SELECT COUNT(*) FROM reservations r LEFT JOIN settlements s USING(request) WHERE r.key_digest=k.digest AND s.request IS NULL) AS pending_requests FROM channel_keys k WHERE k.agency=? AND k.client IS NOT NULL ORDER BY k.client,k.digest LIMIT -1 OFFSET ?")
-            .bind_refs([
-                &D1Type::Text(&owner.agency),
-                &D1Type::Real(offset_value),
-            ])?
+            .prepare(include_str!("key-list.sql"))
+            .bind_refs([&D1Type::Text(&owner.agency), &D1Type::Real(offset_value)])?
             .all()
             .await?
             .results::<Value>()?;
@@ -3597,7 +3594,7 @@ async fn key_management(
 
     if method == "GET" {
         let record: Option<Value> = db
-            .prepare("SELECT k.digest AS id,k.client,k.expires_at,k.last_seen,k.limit_micro_gbp,k.disabled,COALESCE((SELECT SUM(s.actual) FROM reservations r JOIN settlements s USING(request) WHERE r.key_digest=k.digest),0) AS spent_micro_gbp,COALESCE((SELECT SUM(r.maximum) FROM reservations r LEFT JOIN settlements s USING(request) WHERE r.key_digest=k.digest AND s.request IS NULL),0) AS held_micro_gbp,(SELECT COUNT(*) FROM reservations r JOIN settlements s USING(request) WHERE r.key_digest=k.digest) AS settled_requests,(SELECT COUNT(*) FROM reservations r LEFT JOIN settlements s USING(request) WHERE r.key_digest=k.digest AND s.request IS NULL) AS pending_requests FROM channel_keys k WHERE k.digest=? AND k.agency=? AND k.client IS NOT NULL")
+            .prepare(include_str!("key-detail.sql"))
             .bind_refs([&D1Type::Text(id), &D1Type::Text(&owner.agency)])?
             .first(None)
             .await?;
