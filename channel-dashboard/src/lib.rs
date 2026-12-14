@@ -12,6 +12,7 @@ mod hosting;
 mod keys;
 mod payments;
 mod playground;
+mod preview;
 mod routing;
 mod search;
 mod workspace;
@@ -176,6 +177,8 @@ pub fn start() {
         demo::start()
     } else if doc().get_element_by_id("workspace").is_some() {
         workspace::start()
+    } else if doc().get_element_by_id("fund").is_some() {
+        preview::start()
     }
 }
 #[test]

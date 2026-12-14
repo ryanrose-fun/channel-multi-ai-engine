@@ -18,5 +18,5 @@ web-sys = { version = "0.3", features = [
   "HtmlElement","HtmlInputElement","HtmlDialogElement","HtmlSelectElement","DomTokenList",
   "Storage","UrlSearchParams","Location","History","MediaQueryList","RequestInit","RequestCache",
   "RequestCredentials","Headers","Response","Navigator","Clipboard","CssStyleDeclaration",
-  "Blob","File","FileList"
+  "Blob","File","FileList","Crypto"
 ] }

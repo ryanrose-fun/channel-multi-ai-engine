@@ -21,9 +21,21 @@ production-ready.
 
 ## Local development
 
-For a local preview with Node.js 24 and SQLite, run `node app/server.mjs`
-from the project root and open http://127.0.0.1:8789. The preview stores
-its database in `.channel-local/`. Leave provider credentials unset for offline use.
+For the Rust and SQLite preview, install the WebAssembly prerequisites below,
+then run these commands from the project root.
+
+```sh
+cargo run --locked --manifest-path channel-tools/Cargo.toml --bin site -- --dashboard
+cargo test --locked --manifest-path app/Cargo.toml
+cargo run --locked --manifest-path app/Cargo.toml
+```
+
+Open http://127.0.0.1:8789. The preview reuses `.channel-local/preview.sqlite`.
+Append `-- --temporary` to run with an in-memory database instead. The demo
+uses simulated credits. Leave provider credentials unset for offline use.
+Tests use a local provider fixture. The optional `-- --openai-pilot` flag
+reads a credential from standard input, fetches a live exchange rate, makes
+a billable OpenAI request and writes `openai-pilot-statement.json`.
 
 The JavaScript Worker uses Cloudflare Workers APIs and D1. Install Node.js and
 the Wrangler CLI, set up a local D1 database, then run Wrangler against

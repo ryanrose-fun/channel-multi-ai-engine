@@ -1,0 +1,16 @@
+[package]
+name = "channel-preview"
+edition = "2024"
+version = "0.1.0"
+publish = false
+default-run = "channel-preview"
+
+[dependencies]
+axum = "0.8"
+channel-gateway = { path = "../rust-gateway" }
+reqwest = {version="0.12", default-features=false, features=["rustls-tls","json"]}
+rusqlite = {version="0.41.1",features=["bundled","serde_json"]}
+serde_json = "1"
+sha2 = "0.10"
+tokio = {version="1",features=["macros","net","rt-multi-thread","sync"]}
+uuid = {version="1",features=["v4"]}
