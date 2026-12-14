@@ -29,6 +29,8 @@ mod policy;
 #[cfg(target_arch = "wasm32")]
 mod presets;
 pub mod provider;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod release;
 pub mod routing;
 #[cfg(target_arch = "wasm32")]
 mod sse;

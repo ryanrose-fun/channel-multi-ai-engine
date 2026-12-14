@@ -8,7 +8,7 @@ inference endpoints, tools, usage records and workspace controls.
 
 - A Rust gateway in `rust-gateway/` and Cloudflare Workers configuration using D1 and R2
   bindings.
-- A growing set of API and workflow scenario scripts in the repository root.
+- Rust API and workflow scenarios in `rust-gateway/tests/`.
 - Static API and developer documentation in `cloudflare-public/docs/`.
 - A Rust public catalogue Worker in `channel-site/`. The site build uses
   `worker-build` and the browser WebAssembly toolchain described below.
@@ -47,10 +47,27 @@ npm install
 npx wrangler dev --config wrangler.gateway.json
 ```
 
-The root `test-*.mjs` files are scenario scripts. Inspect
-each script's setup before running it; some expect a local service and fixture
-environment. The Rust Worker has separate setup and coverage notes in
+Run `npm run bench` for five bursts of 40 concurrent reservations against a
+local D1 database. The benchmark uses a separate build with the `ledger-bench`
+feature. Keep that feature off for production builds.
+
+The Rust Worker has separate setup and coverage notes in
 [`rust-gateway/README.md`](rust-gateway/README.md).
+
+## Public release checks
+
+Set `CHANNEL_SITE_ORIGIN` and `CHANNEL_APP_ORIGIN` to the HTTPS origins of
+your site and gateway. Run the following command to check the published guides,
+model catalogue, privacy filters and preview authentication.
+
+```sh
+cargo run --locked --manifest-path app/Cargo.toml --bin check-public-release
+```
+
+Setting `CHANNEL_API_KEY` adds a routing preview and checks every price estimate.
+The checker sends the key only to the configured gateway preview and refuses
+redirects. It makes no inference requests. The `public_release_contract`
+integration test runs all eight checks locally using fixture data.
 
 ## Documentation
 

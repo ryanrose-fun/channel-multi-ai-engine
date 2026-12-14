@@ -19,7 +19,7 @@ fn format() -> Value {
 fn question() -> Value {
     json!([{"role":"user","content":"Seven seats."}])
 }
-fn setup() -> (Worker, String, String) {
+pub(super) fn setup() -> (Worker, String, String) {
     let mut w = Worker::start();
     let owner = format!("ch_{}", "2".repeat(64));
     w.sql(

@@ -1113,3 +1113,58 @@ fn ledger_burst() {
         println!("p{p} {:.1} ms", times[(times.len() * p).div_ceil(100) - 1]);
     }
 }
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn public_release_contract() {
+    use channel_gateway::release::{CHECKS, Check};
+    let (mut w, _, key) = providers::setup();
+    let mut quickstart = String::new();
+    let mut failed = Vec::new();
+    let before = w.wallet();
+    w.send(json!({"script":[]}));
+    for check in CHECKS {
+        let path = check.path();
+        let (status, text) = if path.starts_with("/docs/") {
+            let root =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cloudflare-public");
+            let mut file = root.join(&path[1..]);
+            if file.extension().is_none() {
+                file.set_extension("html");
+            }
+            (200, std::fs::read_to_string(file).unwrap())
+        } else {
+            let mut req =
+                json!({"path":path,"method":"GET","headers":{"content-type":"application/json"}});
+            if let Some(body) = check.body() {
+                req["body"] = body;
+                req["method"] = json!("POST");
+            }
+            if check == Check::LowCost {
+                req["headers"]["authorization"] = json!(format!("Bearer {key}"));
+            }
+            let r = w.send(req);
+            (
+                r["status"].as_u64().unwrap() as u16,
+                r["text"].as_str().unwrap().to_owned(),
+            )
+        };
+        assert!(!check.verify(500, &text, &quickstart));
+        assert!(!check.verify(status, "{}", &quickstart));
+        if !check.verify(status, &text, &quickstart) {
+            failed.push((check, status, text.chars().take(800).collect::<String>()));
+        }
+        if check == Check::Quickstart {
+            quickstart = text;
+        } else if check == Check::LowCost {
+            let mut plan: Value = serde_json::from_str(&text).unwrap();
+            if let Some(row) = plan.pointer_mut("/routing_decision/price_comparison/0") {
+                row["estimated_cost_usd_nano"] = json!(u64::MAX);
+                assert!(!check.verify(status, &plan.to_string(), &quickstart));
+            }
+        }
+    }
+    assert_eq!(w.wallet(), before);
+    assert_eq!(w.send(json!({"script":null}))["requests"], json!([]));
+    assert!(failed.is_empty(), "{failed:?}");
+}
