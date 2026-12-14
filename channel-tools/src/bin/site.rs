@@ -29,7 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("wasm-bindgen failed".into());
     }
     fs::write(
-        out.join("docs.js"),
+        out.join("channel.js"),
         "import init from './channel_web.js';\nawait init();\n",
     )?;
     Ok(())

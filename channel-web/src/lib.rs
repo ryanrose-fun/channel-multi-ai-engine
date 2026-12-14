@@ -476,8 +476,12 @@ fn setup_code() {
         );
     }
 }
+mod catalogue;
 #[wasm_bindgen(start)]
 pub fn start() {
+    if doc().get_element_by_id("facets").is_some() {
+        return catalogue::start();
+    }
     setup_nav();
     setup_code()
 }
