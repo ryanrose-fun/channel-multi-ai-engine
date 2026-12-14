@@ -11,10 +11,13 @@ development only; production bindings and secrets are not configured here.
 | `POST /auth/signup`, `/auth/login`, `/auth/logout` | Creates accounts and signs in with the existing PBKDF2-SHA256 password-verifier format via Worker Web Crypto; sessions use the existing seven-day `__Host-channel` Secure/HttpOnly/SameSite=Lax cookie. Signup and login use a D1-backed 10-attempt/minute fixed window keyed by a SHA-256 digest of the Cloudflare edge IP. | Rust password-hash test vector, credential validation tests, and SQLite rate-limit migration smoke test. Worker HTTP and frozen auth acceptance still required. |
 | `GET /v1/tools` | Lists the deterministic hosted datetime tool | Rust unit test |
 | `GET /v1/tools/datetime` | Returns the same tool definition | Rust unit test |
-| `GET /v1/openapi.json` | Returns an OpenAPI 3.1 preview contract for 27 documented Rust preview paths, including membership and invitation routes; omits unimplemented route families; `POST` returns 405 | Rust unit check covers the updated contract; the last local Wrangler check covered the earlier 22-path document; full S1 fixture and breaking-change validation still required |
-| `GET /v1/models`, `/v1/providers`, `/v1/models/count` | Returns empty model/provider lists and count zero because the Rust preview has no provider adapter; unknown model IDs return 404 | Local Wrangler HTTP checks; this is truthful fail-closed discovery, not a complete R1 pass |
-| `GET /v1/models/user`, `/v1/providers/user` | Requires a valid active Channel key, then returns the same empty lists | Local Wrangler HTTP checks; the Rust catalogue has no callable models |
-| `POST /v1/chat/completions` | Disabled by default; when `CHANNEL_FIXTURE_MODE=enabled`, serves only `channel/test-fixture`, authenticates an active client key, holds and settles a deterministic 1 micro-GBP, and returns a synthetic response | Local Wrangler HTTP/D1 race check passed; frozen Rust package acceptance still required |
+| `GET /v1/openapi.json` | Returns an OpenAPI 3.1 preview contract for documented Rust preview paths, including membership and invitation routes; omits unimplemented route families; `POST` returns 405 | Rust unit check covers the updated contract; the last local Wrangler check covered the earlier 22-path document; full S1 fixture and breaking-change validation still required |
+| GET /v1/models, /v1/providers, /v1/models/count | Configured direct routes. The /user variants apply key and workspace restrictions. | Local policy tests |
+| POST /v1/chat/completions | Fixture mode or direct text requests to configured providers | Live requests unverified |
+| GET and POST /v1/clients | List clients or create a client with a new key | Worker compile check |
+| GET /v1/activity and /v1/statement | Grouped usage and monthly statements in JSON or CSV | SQLite statement tests |
+| GET /v1/credits | Workspace balances | Worker compile check |
+| GET and POST /v1/support | Read and record workspace tickets | Worker compile check |
 | `GET /v1/key` | Validates bearer-key shape, hashes the key, checks D1 ownership and expiry, applies workspace IP allowlists, updates `last_seen`, and returns the existing key-scope shape | Focused local HTTP checks; full frozen K2 acceptance still required |
 | `GET /v1/keys` | Lists client keys and their cap/expiry/disabled metadata for an active workspace management key; rejects disabled management keys with 401 and `Cache-Control: no-store`; validates a single safe offset | Focused local HTTP checks; full frozen K2 acceptance still required |
 | `POST /v1/keys` | Creates a client key for an existing workspace client, stores an optional lifetime cap (omitted/null means uncapped), accepts either `days` or canonical future UTC `expires_at`, and returns the secret once | Focused local HTTP checks; full frozen K1/K2 acceptance still required |
@@ -42,13 +45,32 @@ HTTP checks, but no frozen Rust acceptance is claimed. PKCE does not implement
 general OAuth grants, signing keys or workload identity. SCIM records do not
 provision members, connect SSO or map groups to roles.
 
-The key creation route uses a cryptographically random secret. Migration 0017's D1 trigger enforces caps before the existing wallet hold trigger moves funds. A fixture-only HTTP inference route exercises these hooks but makes no provider call; it is disabled unless `CHANNEL_FIXTURE_MODE=enabled` and only accepts `channel/test-fixture`. No real Rust provider adapter is implemented. Key creation accepts `client`, `limit_micro_gbp`, and either `days` or canonical future UTC `expires_at` (not both). `PATCH /v1/keys/{id}` accepts relative `days` or an absolute canonical future UTC `expires_at` within 365 days; `expires_at:null` clears expiry, and supplying both expiry fields returns 400. `POST` updates continue to accept `days`; expiry can also be changed with a boolean `disabled`. Disabled keys are rejected during Rust key introspection. Focused local HTTP checks verified absolute save/read-back, clearing, invalid/conflicting values, relative expiry and disable-only behavior. K1/K2 are not yet production/end-to-end package passes.
+The key creation route uses a cryptographically random secret. Migration 0017's D1 trigger enforces caps before the existing wallet hold trigger moves funds. A fixture-only HTTP inference route exercises these hooks but makes no provider call; it is disabled unless `CHANNEL_FIXTURE_MODE=enabled` and only accepts `channel/test-fixture`. The live provider path is separate from fixture mode. Key creation accepts `client`, `limit_micro_gbp`, and either `days` or canonical future UTC `expires_at` (not both). `PATCH /v1/keys/{id}` accepts relative `days` or an absolute canonical future UTC `expires_at` within 365 days; `expires_at:null` clears expiry, and supplying both expiry fields returns 400. `POST` updates continue to accept `days`; expiry can also be changed with a boolean `disabled`. Disabled keys are rejected during Rust key introspection. Focused local HTTP checks verified absolute save/read-back, clearing, invalid/conflicting values, relative expiry and disable-only behavior. K1/K2 are not yet production/end-to-end package passes.
 
 Other Channel routes are not ported in this preview. The checkout route is
 intentionally fail-closed: it never returns a made-up checkout URL or records
 payment credit without a verified merchant result. A route must pass the
 existing frozen acceptance scenario at the HTTP boundary before it is considered
 migrated. Passing Rust unit tests alone does not count as a backlog package pass.
+
+## Offline Worker integration tests
+
+Run `worker-build --release` from `rust-gateway`. From the repository root run
+`node rust-gateway/tests/worker.cjs` with Miniflare 5.20261019.2-beta installed
+or set `CHANNEL_MINIFLARE` to its absolute module directory. The harness creates
+a disposable D1 database, applies the migrations and intercepts outbound requests.
+It uses synthetic keys and provider responses. No live credentials are needed.
+
+## Direct chat and embeddings preview
+
+POST `/v1/embeddings` accepts `text-embedding-3-small`, one to 64 text inputs
+(up to 32,768 bytes total), one to 1,536 dimensions and float or base64 output.
+It reserves 2,000 micro-GBP per request. Regional and zero-retention requests
+are rejected because this route uses a global endpoint.
+
+Live requests are off by default. Set CHANNEL_LIVE_PROVIDERS=enabled and supply a Worker secret for the chosen route. The secret names are OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, DEEPSEEK_API_KEY, MISTRAL_API_KEY, MOONSHOT_API_KEY, DASHSCOPE_API_KEY and AWS_BEARER_TOKEN_BEDROCK. Keep secrets outside source control. Verify provider availability and rates in src/provider.rs before use.
+
+Send a client bearer key, a model ID from /v1/models/user and alternating text messages. The direct path accepts up to 256 output tokens. It fetches USD exchange rates and reserves workspace credit. A request with uncertain billing leaves a pending hold for manual review. Streaming, tool calls and automatic fallback are unavailable on this path.
 
 ## Checks
 

@@ -21,3 +21,6 @@ web-sys = { version = "0.3.107", features = ["Crypto", "CryptoKey", "SubtleCrypt
 [profile.release]
 lto = true
 codegen-units = 1
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rusqlite = { version = "0.41.1", features = ["bundled"] }
