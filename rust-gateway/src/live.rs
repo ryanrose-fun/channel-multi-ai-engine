@@ -95,6 +95,20 @@ pub async fn chat(
     body: &Value,
     preview: bool,
 ) -> Result<Response> {
+    let title = req
+        .headers()
+        .get("X-OpenRouter-Title")?
+        .or(req.headers().get("X-Title")?);
+    if title.as_ref().is_some_and(|t| {
+        t.trim().is_empty()
+            || t.encode_utf16().count() > 128
+            || t.chars().any(|c| c.is_ascii_control())
+    }) {
+        return response(
+            400,
+            json!({"error":"App title must contain 1 to 128 printable characters"}),
+        );
+    }
     let when = now();
     let embedding = matches!(
         body["model"].as_str(),
@@ -328,12 +342,23 @@ pub async fn chat(
         let (sink, out) = crate::sse::Output::new(path, body, &id)?;
         let db = env.d1("DB")?;
         ctx.wait_until(async move {
-            let result = dispatch(&db, id, prepared, fx, info, false, false, Some(&sink)).await;
+            let result = dispatch(
+                &db,
+                id,
+                prepared,
+                fx,
+                info,
+                title,
+                false,
+                false,
+                Some(&sink),
+            )
+            .await;
             sink.finish(result).await;
         });
         return Ok(out);
     }
-    dispatch(db, id, prepared, fx, info, embedding, base64, None).await
+    dispatch(db, id, prepared, fx, info, title, embedding, base64, None).await
 }
 async fn dispatch(
     db: &D1Database,
@@ -341,13 +366,14 @@ async fn dispatch(
     prepared: Vec<(Route, &'static str, Value, Request)>,
     (gbp, eur, date): (f64, f64, String),
     info: Value,
+    title: Option<String>,
     embedding: bool,
     base64: bool,
     sink: Option<&crate::sse::Output>,
 ) -> Result<Response> {
     let mut attempts = vec![];
     let mut iter = prepared.into_iter().peekable();
-    let (r, status, retry, result, actual, release) = loop {
+    let (r, result, actual, release) = loop {
         let (r, rate, payload, upstream) = iter.next().unwrap();
         let mut reason = None;
         let start = Date::now().as_millis();
@@ -437,14 +463,29 @@ async fn dispatch(
         }
         attempts.push(entry);
         if !retryable || iter.peek().is_none() {
-            break (r, status, retry, result, actual, release);
+            break (r, result, actual, release);
         }
     };
+    let limited = release && !attempts.is_empty() && attempts.iter().all(|a| a["status"] == 429);
+    let demand = release
+        && attempts
+            .last()
+            .is_some_and(|a| a["reason"] == "model_high_demand");
+    let retry = attempts
+        .iter()
+        .filter_map(|a| a["retry_after_seconds"].as_u64())
+        .max();
     let attempts = json!(attempts);
     let audit = db
         .prepare("INSERT INTO routing_decisions(request,attempts) VALUES(?,?)")
         .bind_refs([&D1Type::Text(&id), &D1Type::Text(&attempts.to_string())])?;
     let mut writes = vec![audit];
+    if let Some(t) = title {
+        writes.push(
+            db.prepare("INSERT INTO request_apps(request,title) VALUES(?,?)")
+                .bind_refs([&D1Type::Text(&id), &D1Type::Text(t.trim())])?,
+        );
+    }
     let settle = |amount: f64| {
         db.prepare(super::SETTLE_REQUEST_SQL)
             .bind_refs([&D1Type::Text(&id), &D1Type::Real(amount)])
@@ -454,6 +495,7 @@ async fn dispatch(
             502,
             json!({"error":"Provider settlement pending","request":id,"billing_status":"pending"}),
         )?;
+        out.headers_mut().set("X-Channel-Request-Id", &id)?;
         out.headers_mut().set("x-should-retry", "false")?;
         Ok(out)
     };
@@ -461,15 +503,29 @@ async fn dispatch(
         if release {
             writes.push(settle(0.)?)
         }
-        if db.batch(writes).await.is_err() || !release {
+        if db.batch(writes).await.is_err() {
             return pending();
         }
-        let mut out = response(
-            if status == 429 { 429 } else { 502 },
-            json!({"error":"Provider rejected request","request":id,"billing_status":"released"}),
-        )?;
-        if let Some(s) = retry {
-            out.headers_mut().set("Retry-After", &s.to_string())?
+        let mut body = json!({"request":id,"attempts":attempts,"billing_status":if release{"released"}else{"pending"},"message":if release{"No charge."}else{"Connection interrupted. Credit is temporarily held. Channel will release it automatically without charging for this request."}});
+        let status = if demand {
+            body["code"] = json!("model_high_demand");
+            body["error"] = json!("Google reports high demand for this model. Try again later.");
+            503
+        } else if limited {
+            body["code"] = json!("provider_rate_limited");
+            body["error"] = json!("Provider rate limit reached");
+            429
+        } else {
+            body["error"] = json!("Provider request failed");
+            502
+        };
+        let mut out = response(status, body)?;
+        out.headers_mut().set("X-Channel-Request-Id", &id)?;
+        if !release {
+            out.headers_mut().set("x-should-retry", "false")?;
+        }
+        if let Some(delay) = retry.filter(|_| limited || demand) {
+            out.headers_mut().set("Retry-After", &delay.to_string())?;
         }
         return Ok(out);
     };

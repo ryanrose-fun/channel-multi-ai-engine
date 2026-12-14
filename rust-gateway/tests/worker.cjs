@@ -5,7 +5,7 @@ const digest=k=>require('node:crypto').createHash('sha256').update(k).digest('he
 const key='ch_'+'a'.repeat(64);
 const orders=new Map();
 let payments=0;
-let openaiStatus=200,rejectClock=false;
+let demand=false,openaiStatus=200,rejectClock=false;
 let streamSeq=0,interrupt=false;
 let pauseStream=false,releaseStream;
 const calls=[];
@@ -117,6 +117,7 @@ const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/ind
  if(u.hostname==='api.openai.com'&&u.pathname==='/v1/embeddings')return Response.json({model:'text-embedding-3-small',data:[{index:0,embedding:[1]}],usage:{prompt_tokens:100,total_tokens:100}},{headers:{'x-request-id':'vector'}});
  if(u.hostname==='api.openai.com')return Response.json({model:'gpt-5.4-mini',id:'synthetic',usage:{prompt_tokens:20,completion_tokens:4},choices:[{message:{content:'ok'},finish_reason:'stop'}]});
  if(u.hostname==='api.anthropic.com')return Response.json({id:'claude',usage:{input_tokens:2,output_tokens:3},content:[{type:'text',text:'ok'}],stop_reason:'end_turn'});
+ if(demand&&u.hostname==='generativelanguage.googleapis.com')return Response.json({error:{code:503,status:'UNAVAILABLE',message:'Currently experiencing high demand'}},{status:503,headers:{'Retry-After':'15'}});
  if(u.hostname==='generativelanguage.googleapis.com')return Response.json({responseId:'gemini',usageMetadata:{promptTokenCount:2,candidatesTokenCount:3,totalTokenCount:5},candidates:[{finishReason:'STOP',content:{parts:[{text:'ok'}]}}]});
  return new Response(null,{status:403})
 }};
@@ -569,12 +570,23 @@ assert.deepEqual(alternate.channel.attempts.map(a=>a.outcome),['unavailable','se
 assert.equal(await balance(),before-alternate.channel.micro_gbp);
 assert.deepEqual(calls,['api.frankfurter.dev','api.openai.com','generativelanguage.googleapis.com']);
 calls.length=0;
-await call('chat/completions',{...multi,provider:{allow_fallbacks:false}},client.key,429);
+const limited=await call('chat/completions',{...multi,provider:{allow_fallbacks:false}},client.key,429);
+assert.equal(limited.code,'provider_rate_limited');
 assert.deepEqual(calls,['api.frankfurter.dev','api.openai.com']);
+calls.length=0;
+demand=true;
+const busy=await call('chat/completions',multi,client.key,503,{'X-OpenRouter-Title':' Channel test ','X-Title':'fallback'});
+assert.equal(busy.code,'model_high_demand');
+assert.equal(busy.billing_status,'released');
+assert.deepEqual(busy.attempts.map(a=>a.retry_after_seconds),[7,15]);
+assert.equal((await db.prepare('SELECT title FROM request_apps WHERE request=?').bind(busy.request).first()).title,'Channel test');
+assert.equal(await balance(),before-alternate.channel.micro_gbp);
+demand=false;
 calls.length=0;
 openaiStatus=500;
 const pending=await call('chat/completions',multi,client.key,502);
 assert.equal(pending.billing_status,'pending');
+assert.equal(pending.attempts.at(-1).outcome,'uncertain');
 assert.deepEqual(calls,['api.frankfurter.dev','api.openai.com']);
 await db.prepare("UPDATE reservations SET recorded_at=datetime('now','-11 minutes') WHERE request=?").bind(pending.request).run();
 await tick();
@@ -643,6 +655,15 @@ interrupt=true;
 const broken=await stream('chat/completions',body);
 assert.match(await broken.text(),/"billing_status":"pending"/);
 assert.equal(await db.prepare('SELECT actual FROM settlements WHERE request=?').bind(broken.headers.get('x-channel-request-id')).first(),null);
+const brokenId=broken.headers.get('x-channel-request-id');
+await tick();
+assert.equal(await db.prepare('SELECT actual FROM settlements WHERE request=?').bind(brokenId).first(),null);
+const heldBalance=await balance();
+const {maximum}=await db.prepare('SELECT maximum FROM reservations WHERE request=?').bind(brokenId).first();
+await db.prepare("UPDATE reservations SET recorded_at=datetime('now','-11 minutes') WHERE request=?").bind(brokenId).run();
+await Promise.all([tick(),tick()]);
+assert.equal(await balance(),heldBalance+maximum);
+assert.equal((await db.prepare('SELECT actual FROM settlements WHERE request=?').bind(brokenId).first()).actual,0);
 console.log('PASS streams, cancellation settlement and incomplete hold');
 }finally{await mf.dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1})
