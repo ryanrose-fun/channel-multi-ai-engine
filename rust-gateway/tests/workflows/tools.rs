@@ -892,3 +892,63 @@ fn early_delivery_usage_and_cancellation() {
         assert_eq!(balance(&mut w), before - 26);
     }
 }
+
+#[test]
+#[ignore = "requires built Worker and local Miniflare"]
+fn rejection_details_do_not_enable_fallback() {
+    let (mut w, _, key) = setup();
+    let before = balance(&mut w);
+    w.script(vec![]);
+    for kind in ["input_audio", "video_url", "file"] {
+        let v = w.call(
+            &key,
+            "POST",
+            "chat/completions",
+            json!({"model":OPEN,"messages":[{"role":"user","content":[{"type":kind}]}]}),
+            400,
+        );
+        assert!(v["error"].as_str().unwrap().contains(kind), "{v}");
+    }
+    w.captured(&[]);
+    for (param, reason) in [
+        (
+            "messages[0].content",
+            json!("invalid_parameter:messages[0].content"),
+        ),
+        ("private text", Value::Null),
+    ] {
+        w.script(vec![
+            quote(),
+            json!({"status":400,"body":{"error":{"param":param,"message":"private text"}}}),
+        ]);
+        let v = w.call(
+            &key,
+            "POST",
+            "chat/completions",
+            json!({"models":[OPEN,GOOGLE],"messages":question()}),
+            502,
+        );
+        w.captured(&[FX, OA]);
+        assert_eq!(v["billing_status"], "released");
+        assert_eq!(v["attempts"][0]["outcome"], "rejected");
+        assert_eq!(v["attempts"][0]["reason"], reason);
+        assert!(!v.to_string().contains("private text"));
+    }
+    for (status, reason) in [
+        (401, "provider_authentication_failed"),
+        (402, "provider_payment_required"),
+    ] {
+        w.script(vec![quote(), json!({"status":status,"body":{"error":{}}})]);
+        let v = w.call(
+            &key,
+            "POST",
+            "chat/completions",
+            json!({"model":CLAUDE,"messages":question()}),
+            502,
+        );
+        w.captured(&[FX, ANT]);
+        assert_eq!(v["attempts"][0]["reason"], reason);
+        assert_eq!(v["billing_status"], "released");
+    }
+    assert_eq!(balance(&mut w), before);
+}

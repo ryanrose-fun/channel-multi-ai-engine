@@ -393,30 +393,15 @@ async fn dispatch(
                     .flatten()
                     .and_then(|s| provider::retry_after(&s, Date::now().as_millis() as i64));
             }
-            if matches!(status, 400 | 503) {
-                let detail = res.json::<Value>().await.unwrap_or_default();
-                let msg = detail["error"]["message"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                reason = match (r.provider, status) {
-                    ("google", 503)
-                        if detail["error"]["code"] == 503
-                            && detail["error"]["status"] == "UNAVAILABLE"
-                            && msg.contains("currently experiencing high demand")
-                            && detail.get("candidates").is_none()
-                            && detail.get("usageMetadata").is_none() =>
-                    {
-                        Some("model_high_demand")
-                    }
-                    ("anthropic", 400) if msg.contains("credit balance is too low") => {
-                        Some("provider_credit_exhausted")
-                    }
-                    ("openai", 400) if detail["error"]["code"] == "context_length_exceeded" => {
-                        Some("context_length_exceeded")
-                    }
-                    _ => None,
+            if matches!(status, 400 | 401 | 402 | 429 | 503) {
+                let detail = if matches!(status, 400 | 503)
+                    || (status == 429 && !matches!(r.provider, "openai" | "anthropic" | "google"))
+                {
+                    res.json::<Value>().await.unwrap_or_default()
+                } else {
+                    Value::Null
                 };
+                reason = provider::rejection_reason(r.provider, status, &detail);
                 None
             } else if (200..300).contains(&status) {
                 if let Some(sink) = sink {
@@ -448,8 +433,16 @@ async fn dispatch(
             .map(|v| (v.nano as f64 * gbp / 1000.).round() as i64);
         let result = result.filter(|_| actual.is_some_and(|n| n <= r.hold));
         let stream_started = sink.is_some_and(|s| s.started()) && result.is_none();
-        let retryable =
-            !stream_started && (matches!(status, 401 | 402 | 404 | 429) || reason.is_some());
+        let retryable = !stream_started
+            && (matches!(status, 401 | 402 | 404 | 429)
+                || matches!(
+                    reason.as_deref(),
+                    Some(
+                        "model_high_demand"
+                            | "provider_credit_exhausted"
+                            | "context_length_exceeded"
+                    )
+                ));
         let release = !stream_started && (retryable || matches!(status, 400 | 403));
         let outcome = if result.is_some() {
             "served"

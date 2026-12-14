@@ -176,6 +176,11 @@ fn clean_content(content: &mut V, index: usize, last: bool) -> Result<usize> {
     let mut images = 0;
     for p in parts {
         match p["type"].as_str() {
+            Some(kind @ ("input_audio" | "video_url" | "file")) => {
+                return Err(invalid(&format!(
+                    "Unsupported content type '{kind}'. Check the supported text and image input formats. Check /v1/models for callable input modalities."
+                )));
+            }
             Some("text") if p.as_object().unwrap().len() == 2 => {
                 text.push_str(p["text"].as_str().ok_or_else(bad)?)
             }

@@ -2,6 +2,110 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 const MAX: u64 = 9_007_199_254_740_991;
+
+/// Expose only recognised categories and bounded parameter identifiers in receipts.
+pub fn rejection_reason(provider: &str, status: u16, detail: &Value) -> Option<String> {
+    let error = &detail["error"];
+    let message = error["message"].as_str().unwrap_or("").to_ascii_lowercase();
+    let code = match (provider, status) {
+        ("google", 503)
+            if error["code"] == 503
+                && error["status"] == "UNAVAILABLE"
+                && message.contains("currently experiencing high demand")
+                && detail.get("candidates").is_none()
+                && detail.get("usageMetadata").is_none() =>
+        {
+            "model_high_demand"
+        }
+        ("anthropic", 400) if message.contains("credit balance is too low") => {
+            "provider_credit_exhausted"
+        }
+        ("anthropic", 401) => "provider_authentication_failed",
+        ("openai", 400) if error["code"] == "context_length_exceeded" => "context_length_exceeded",
+        ("openai", 400) => {
+            let param = error["param"].as_str()?;
+            return ((1..=100).contains(&param.len())
+                && param
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_.[]-".contains(&c)))
+            .then(|| format!("invalid_parameter:{param}"));
+        }
+        ("anthropic" | "deepseek" | "mistral" | "kimi" | "qwen" | "amazon", 402) => {
+            "provider_payment_required"
+        }
+        ("deepseek" | "mistral" | "kimi" | "qwen" | "amazon", 429) => {
+            let info = ["type", "code", "message"]
+                .iter()
+                .filter_map(|k| error[*k].as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase();
+            if info.contains("exceeded_current_quota")
+                || info.contains("recharge")
+                || info.split_once("insufficient").is_some_and(|(_, s)| {
+                    ["balance", "credit", "quota"]
+                        .iter()
+                        .any(|term| s.contains(term))
+                })
+            {
+                "provider_quota_exhausted"
+            } else {
+                "provider_rate_limited"
+            }
+        }
+        _ => return None,
+    };
+    Some(code.to_owned())
+}
+
+#[test]
+fn receipt_rejection_categories() {
+    for (provider, status, detail, expected) in [
+        (
+            "anthropic",
+            401,
+            json!({}),
+            "provider_authentication_failed",
+        ),
+        ("anthropic", 402, json!({}), "provider_payment_required"),
+        ("mistral", 402, json!({}), "provider_payment_required"),
+        (
+            "kimi",
+            429,
+            json!({"type":"Insufficient","message":"account balance"}),
+            "provider_quota_exhausted",
+        ),
+        (
+            "qwen",
+            429,
+            json!({"code":"exceeded_current_quota"}),
+            "provider_quota_exhausted",
+        ),
+        (
+            "amazon",
+            429,
+            json!({"message":"throttled"}),
+            "provider_rate_limited",
+        ),
+        (
+            "openai",
+            400,
+            json!({"param":"messages[1].content"}),
+            "invalid_parameter:messages[1].content",
+        ),
+    ] {
+        assert_eq!(
+            rejection_reason(provider, status, &json!({"error":detail})).as_deref(),
+            Some(expected)
+        );
+    }
+    for param in ["".to_owned(), "private text".into(), "x".repeat(101)] {
+        assert_eq!(
+            rejection_reason("openai", 400, &json!({"error":{"param":param}})),
+            None
+        );
+    }
+}
 pub fn retry_after(header: &str, now_ms: i64) -> Option<u64> {
     if header.bytes().all(|b| b.is_ascii_digit()) {
         return header.parse::<u64>().ok().filter(|n| *n <= MAX);
