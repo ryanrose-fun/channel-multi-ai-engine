@@ -6,6 +6,8 @@ const key='ch_'+'a'.repeat(64);
 const orders=new Map();
 let payments=0;
 let openaiStatus=200;
+let streamSeq=0,interrupt=false;
+let pauseStream=false,releaseStream;
 const calls=[];
 const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/index.js'},{type:'CompiledWasm',path:'rust-gateway/build/index_bg.wasm'}],compatibilityDate:'2025-09-01',d1Databases:['DB'],bindings:{REVOLUT_SECRET:'test',CHANNEL_LIVE_PROVIDERS:'enabled',OPENAI_API_KEY:'mock',ANTHROPIC_API_KEY:'mock',GEMINI_API_KEY:'mock'},outboundService:async req=>{
  const u=new URL(req.url);
@@ -32,6 +34,37 @@ const worker={name:'test',modules:[{type:'ESModule',path:'rust-gateway/build/ind
    return Response.json(order);
  }
  if(u.hostname==='api.frankfurter.dev')return Response.json({base:'USD',rates:{GBP:0.8,EUR:0.9},date:'2026-01-01'});
+ if(req.method==='POST'){
+   const payload=await req.json();
+   if(payload.stream||u.searchParams.get('alt')==='sse'){
+     const id='stream-'+(++streamSeq);
+     let events;
+     if(u.hostname==='api.openai.com'){
+       assert.equal(payload.stream_options.include_usage,true);
+       events=[{id,model:payload.model,choices:[{delta:{content:'hello'}}]},
+         {id,choices:[{delta:{content:' world'},finish_reason:'stop'}]},
+         {id,choices:[],usage:{prompt_tokens:20,completion_tokens:4}}];
+       if(!interrupt)events.push('[DONE]');
+     }else if(u.hostname==='api.anthropic.com'){
+       events=[{type:'message_start',message:{id,model:payload.model,usage:{input_tokens:2},content:[]}},
+         {type:'content_block_start',index:0,content_block:{type:'text',text:''}},
+         {type:'content_block_delta',index:0,delta:{type:'text_delta',text:'hello world'}},
+         {type:'content_block_stop',index:0},
+         {type:'message_delta',delta:{stop_reason:'end_turn'},usage:{output_tokens:3}},
+         {type:'message_stop'}];
+     }else{
+       assert.match(u.pathname,/:streamGenerateContent$/);
+       events=[{responseId:id,usageMetadata:{promptTokenCount:2,candidatesTokenCount:3,totalTokenCount:5},candidates:[{finishReason:'STOP',content:{parts:[{text:'hello world'}]}}]}];
+     }
+     const frames=events.map(v=>'data: '+(typeof v==='string'?v:JSON.stringify(v))+'\n\n');
+     const result=pauseStream?new ReadableStream({start(controller){
+       const encode=new TextEncoder();
+       controller.enqueue(encode.encode(frames.shift()));
+       releaseStream=()=>{controller.enqueue(encode.encode(frames.join('')));controller.close()};
+     }}):frames.join('');
+     return new Response(result,{headers:{'content-type':'text/event-stream'}});
+   }
+ }
  if(u.hostname==='api.openai.com'&&u.pathname==='/v1/embeddings')return Response.json({model:'text-embedding-3-small',data:[{index:0,embedding:[1]}],usage:{prompt_tokens:100,total_tokens:100}},{headers:{'x-request-id':'vector'}});
  if(u.hostname==='api.openai.com')return Response.json({model:'gpt-5.4-mini',id:'synthetic',usage:{prompt_tokens:20,completion_tokens:4},choices:[{message:{content:'ok'},finish_reason:'stop'}]});
  if(u.hostname==='api.anthropic.com')return Response.json({id:'claude',usage:{input_tokens:2,output_tokens:3},content:[{type:'text',text:'ok'}],stop_reason:'end_turn'});
@@ -227,5 +260,65 @@ assert.deepEqual(calls,['api.frankfurter.dev','api.openai.com']);
 await db.prepare("UPDATE reservations SET recorded_at=datetime('now','-11 minutes') WHERE request=?").bind(pending.request).run();
 await tick();
 assert.equal(await balance(),before-alternate.channel.micro_gbp);
+openaiStatus=200;
+const stream=async(path,payload)=>{
+ const res=await mf.dispatchFetch('https://local.test/v1/'+path,{method:'POST',body:JSON.stringify({...payload,stream:true}),headers:{authorization:'Bearer '+client.key,'Content-Type':'application/json'}});
+ assert.equal(res.status,200,res.status===200?'':await res.text());
+ assert.match(res.headers.get('content-type'),/^text\/event-stream/);
+ assert.ok(res.headers.get('x-channel-request-id'));
+ return res;
+};
+for(const model of [body.model,'claude-haiku-4-5-20251001','gemini-3.1-flash-lite']){
+ const start=await balance();
+ const res=await stream('chat/completions',{...body,model,stream_options:{include_usage:false}});
+ const frames=(await res.text()).trim().split('\n\n');
+ assert.equal(frames.pop(),'data: [DONE]');
+ const chunks=frames.map(s=>JSON.parse(s.slice(6)));
+ const last=chunks.pop();
+ assert.equal(last.channel.request,res.headers.get('x-channel-request-id'));
+ assert.equal(last.usage,undefined);
+ assert.equal(chunks.map(c=>c.choices[0].delta.content).join(''),'hello world');
+ assert.equal(await balance(),start-last.channel.micro_gbp);
+}
+const responseStream=await stream('responses',{model:body.model,input:'hi'});
+const events=(await responseStream.text()).trim().split('\n\n').map(s=>JSON.parse(s.split('\ndata: ')[1]));
+assert.equal(events[0].type,'response.created');
+assert.equal(events.at(-1).type,'response.completed');
+assert.equal(events.at(-1).response.output[0].content[0].text,'hello world');
+assert.equal(events.at(-1).response.usage.total_tokens,24);
+await call('chat/completions',{...body,stream_options:{}},client.key,400);
+await call('chat/completions',{...body,stream:true,stream_options:{include_usage:1}},client.key,400);
+pauseStream=true;
+let timeout;
+try{
+ await Promise.race([(async()=>{
+   const live=await stream('chat/completions',body);
+   const reader=live.body.getReader();
+   const decoder=new TextDecoder();
+   let first='';
+   while(!first.includes('\n\n')){
+     const part=await reader.read();
+     assert.ok(!part.done);
+     first+=decoder.decode(part.value,{stream:true});
+   }
+   assert.match(first,/hello/);
+   assert.equal(await db.prepare('SELECT actual FROM settlements WHERE request=?').bind(live.headers.get('x-channel-request-id')).first(),null);
+   releaseStream();releaseStream=null;
+   let rest='';
+   for(;;){const part=await reader.read();if(part.done)break;rest+=decoder.decode(part.value,{stream:true})}
+   assert.match(rest,/"prompt_tokens":20/);
+   assert.match(rest,/\[DONE\]/);
+ })(),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('No early SSE chunk')),5000)})]);
+}finally{clearTimeout(timeout);releaseStream?.();pauseStream=false}
+const cancelled=await stream('chat/completions',body);
+await cancelled.body.cancel();
+const settled=async()=>db.prepare('SELECT actual FROM settlements WHERE request=?').bind(cancelled.headers.get('x-channel-request-id')).first();
+for(let i=0;i<50&&!await settled();i++)await new Promise(r=>setTimeout(r,20));
+assert.equal((await settled()).actual,26);
+interrupt=true;
+const broken=await stream('chat/completions',body);
+assert.match(await broken.text(),/"billing_status":"pending"/);
+assert.equal(await db.prepare('SELECT actual FROM settlements WHERE request=?').bind(broken.headers.get('x-channel-request-id')).first(),null);
+console.log('PASS streams, cancellation settlement and incomplete hold');
 }finally{await mf.dispose()}
 })().catch(e=>{console.error(e);process.exitCode=1})

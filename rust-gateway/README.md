@@ -14,7 +14,7 @@ development only; production bindings and secrets are not configured here.
 | `GET /v1/openapi.json` | Returns an OpenAPI 3.1 preview contract for documented Rust preview paths, including membership and invitation routes; omits unimplemented route families; `POST` returns 405 | Rust unit check covers the updated contract; the last local Wrangler check covered the earlier 22-path document; full S1 fixture and breaking-change validation still required |
 | GET /v1/models, /v1/providers, /v1/models/count | Configured direct routes. The /user variants apply key and workspace restrictions. | Local policy tests |
 | POST /v1/chat/completions | Fixture mode or direct text requests to configured providers | Live requests unverified |
-| POST /v1/messages and /v1/responses | Non-streaming text, system instructions, stateless text replay and usage. Messages accepts x-api-key. | Local Worker HTTP |
+| POST /v1/messages and /v1/responses | Text, system instructions, stateless text replay and usage. Responses supports streaming. Messages accepts x-api-key and requires non-streaming mode. | Local Worker HTTP |
 | /v1/presets | Management keys can create, inspect, delete, list revisions and restore routing presets. Chat requests accept a preset or an @preset/slug model. | Local Worker HTTP |
 | GET /v1/rankings | Authenticated seven-day catalogue snapshot. No tenant usage. | Local Worker HTTP |
 | /v1/batches | Scoped submission with idempotency keys, listing, status, cancellation and result availability. No execution worker. | Local Worker HTTP |
@@ -101,7 +101,7 @@ are rejected because this route uses a global endpoint.
 
 Live requests are off by default. Set CHANNEL_LIVE_PROVIDERS=enabled and supply a Worker secret for the chosen route. The secret names are OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, DEEPSEEK_API_KEY, MISTRAL_API_KEY, MOONSHOT_API_KEY, DASHSCOPE_API_KEY and AWS_BEARER_TOKEN_BEDROCK. Keep secrets outside source control. Verify provider availability and rates in src/provider.rs before use.
 
-Send a client bearer key, a model ID from /v1/models/user and alternating text messages. The direct path accepts up to 256 output tokens. It fetches USD exchange rates and reserves workspace credit. A request with uncertain billing leaves a pending hold for manual review. Streaming and tool calls remain unavailable on this path.
+Send a client bearer key, a model ID from /v1/models/user and alternating text messages. The direct path accepts up to 256 output tokens. It fetches USD exchange rates and reserves workspace credit. A request with uncertain billing leaves a pending hold for manual review. OpenAI, Anthropic and Google text routes support server-sent events on Chat Completions and Responses. Use `stream: true` and optionally set `stream_options.include_usage` to false on Chat Completions to omit the final usage field. Closing the client connection leaves accounting active. Incomplete provider streams retain their hold. Client tool calls are still unavailable.
 
 ## Checks
 

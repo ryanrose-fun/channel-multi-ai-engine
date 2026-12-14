@@ -79,6 +79,8 @@ async fn fx() -> Result<(f64, f64, String)> {
     Ok((rate("GBP")?, rate("EUR")?, date.into()))
 }
 pub async fn chat(
+    ctx: &Context,
+    path: &str,
     req: &Request,
     env: &Env,
     db: &D1Database,
@@ -111,6 +113,31 @@ pub async fn chat(
             Err(e) => return response(400, json!({"error":e})),
         }
     };
+    let streaming = body["stream"] == true;
+    if let Some(options) = body.get("stream_options") {
+        if !streaming
+            || options.as_object().is_none_or(|o| {
+                o.iter()
+                    .any(|(k, v)| k != "include_usage" || !v.is_boolean())
+            })
+        {
+            return response(
+                400,
+                json!({"error":"Use stream_options with stream:true and an optional boolean include_usage"}),
+            );
+        }
+        plan.payload
+            .as_object_mut()
+            .unwrap()
+            .remove("stream_options");
+    }
+    if streaming {
+        plan.payload.as_object_mut().unwrap().remove("stream");
+        plan.routes.retain(|r| r.supports_stream());
+        if plan.routes.is_empty() {
+            return response(400, json!({"error":"No route supports streaming"}));
+        }
+    }
     let configured = configured(env);
     let mut prepared = Vec::new();
     let mut allowed = false;
@@ -125,7 +152,7 @@ pub async fn chat(
             continue;
         }
         let Some(rate) = r.rate(when) else { continue };
-        let payload = match if embedding {
+        let mut payload = match if embedding {
             crate::embeddings::payload(body)
         } else {
             r.payload(&plan.payload)
@@ -133,6 +160,12 @@ pub async fn chat(
             Ok(v) => v,
             Err(e) => return response(400, json!({"error":e})),
         };
+        if streaming && r.provider != "google" {
+            payload["stream"] = json!(true);
+            if r.provider == "openai" {
+                payload["stream_options"] = json!({"include_usage":true})
+            }
+        }
         let headers = Headers::new();
 
         let key = env.secret(r.secret)?.to_string();
@@ -150,7 +183,13 @@ pub async fn chat(
             .with_headers(headers)
             .with_redirect(RequestRedirect::Manual)
             .with_body(Some(payload.to_string().into()));
-        let upstream = Request::new_with_init(r.url, &init)?;
+        let url = if streaming && r.provider == "google" {
+            r.url
+                .replace(":generateContent", ":streamGenerateContent?alt=sse")
+        } else {
+            r.url.to_owned()
+        };
+        let upstream = Request::new_with_init(&url, &init)?;
 
         maximum = maximum.max(r.hold);
         candidates.push(json!({"model":r.model,"provider":r.provider}));
@@ -209,10 +248,15 @@ pub async fn chat(
         plan.decision["price_comparison"] = json!(prices);
     }
     plan.decision["required_parameters"] = json!(
-        ["max_tokens", "max_completion_tokens"]
-            .into_iter()
-            .filter(|k| body.get(k).is_some())
-            .collect::<Vec<_>>()
+        [
+            "max_tokens",
+            "max_completion_tokens",
+            "stream",
+            "stream_options"
+        ]
+        .into_iter()
+        .filter(|k| body.get(k).is_some())
+        .collect::<Vec<_>>()
     );
     if preview {
         let n = body["messages"].as_array().map_or(0, Vec::len);
@@ -239,6 +283,33 @@ pub async fn chat(
         return Err(e);
     }
 
+    let decision = ["X-Channel-Metadata", "X-OpenRouter-Metadata"]
+        .iter()
+        .any(|name| req.headers().get(name).ok().flatten().as_deref() == Some("enabled"))
+        .then_some(plan.decision);
+    let base64 = body["encoding_format"] == "base64";
+    let fx = (gbp, eur, date);
+    if streaming {
+        let (sink, out) = crate::sse::Output::new(path, body, &id)?;
+        let db = env.d1("DB")?;
+        ctx.wait_until(async move {
+            let result = dispatch(&db, id, prepared, fx, decision, false, false, Some(&sink)).await;
+            sink.finish(result).await;
+        });
+        return Ok(out);
+    }
+    dispatch(db, id, prepared, fx, decision, embedding, base64, None).await
+}
+async fn dispatch(
+    db: &D1Database,
+    id: String,
+    prepared: Vec<(Route, &'static str, Value, Request)>,
+    (gbp, eur, date): (f64, f64, String),
+    decision: Option<Value>,
+    embedding: bool,
+    base64: bool,
+    sink: Option<&crate::sse::Output>,
+) -> Result<Response> {
     let mut attempts = vec![];
     let mut iter = prepared.into_iter().peekable();
     let (r, status, retry, result, actual, release) = loop {
@@ -283,19 +354,23 @@ pub async fn chat(
                 };
                 None
             } else if (200..300).contains(&status) {
-                let request_id = res.headers().get("x-request-id").ok().flatten();
-                res.json::<Value>().await.ok().and_then(|data| {
-                    if embedding {
-                        crate::embeddings::decode(
-                            &payload,
-                            body["encoding_format"] == "base64",
-                            request_id.as_deref()?,
-                            data,
-                        )
-                    } else {
-                        r.decode(rate, data).ok()
-                    }
-                })
+                if let Some(sink) = sink {
+                    sink.consume(&mut res, r, rate).await
+                } else {
+                    let request_id = res.headers().get("x-request-id").ok().flatten();
+                    res.json::<Value>().await.ok().and_then(|data| {
+                        if embedding {
+                            crate::embeddings::decode(
+                                &payload,
+                                base64,
+                                request_id.as_deref()?,
+                                data,
+                            )
+                        } else {
+                            r.decode(rate, data).ok()
+                        }
+                    })
+                }
             } else {
                 None
             }
@@ -376,11 +451,8 @@ pub async fn chat(
     }
     v.data["usage"]["cost"] = json!(v.nano as f64 / 1e9);
     v.data["channel"] = json!({"request":id,"provider":r.provider,"attempts":attempts,"micro_gbp":amount,"usd_nano":v.nano,"micro_eur":euro});
-    if ["X-Channel-Metadata", "X-OpenRouter-Metadata"]
-        .iter()
-        .any(|name| req.headers().get(name).ok().flatten().as_deref() == Some("enabled"))
-    {
-        v.data["channel"]["routing_decision"] = plan.decision;
+    if let Some(decision) = decision {
+        v.data["channel"]["routing_decision"] = decision;
     }
     let mut out = response(200, v.data)?;
     out.headers_mut().set("X-Channel-Request-Id", &id)?;

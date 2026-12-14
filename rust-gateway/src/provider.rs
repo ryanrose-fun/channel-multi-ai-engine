@@ -256,6 +256,10 @@ pub const ROUTES: &[Route] = &[
     },
 ];
 impl Route {
+    pub fn supports_stream(self) -> bool {
+        self.model != crate::embeddings::MODEL
+            && matches!(self.provider, "openai" | "anthropic" | "google")
+    }
     pub fn rate(self, now: DateTime<Utc>) -> Option<&'static str> {
         use chrono::{Datelike, Timelike};
         if self.provider != "deepseek"

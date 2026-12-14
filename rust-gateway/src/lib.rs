@@ -14,6 +14,9 @@ mod files;
 mod presets;
 pub mod provider;
 pub mod routing;
+#[cfg(target_arch = "wasm32")]
+mod sse;
+pub mod stream;
 
 #[cfg(target_arch = "wasm32")]
 mod exports;
@@ -194,7 +197,7 @@ fn rust_openapi_document() -> Value {
             "/v1/responses/preview":{"post":{"summary":"Preview responses without reservation or dispatch","security":secured,"responses":{"200":{"description":"Plan and maximum hold","content":api_json}}}},
             "/v1/embeddings/preview":{"post":{"summary":"Preview embeddings without reservation or dispatch","security":secured,"responses":{"200":{"description":"Plan and maximum hold","content":api_json}}}},
             "/v1/embeddings":{"post":{"summary":"Embed one to 64 text inputs","security":secured,"responses":{"200":{"description":"Embedding vectors and receipt","content":api_json}}}},
-            "/v1/chat/completions":{"post":{"tags":["Fixture inference"],"summary":"Run direct text chat or the synthetic fixture","description":"Direct calls require CHANNEL_LIVE_PROVIDERS=enabled and a configured model from /v1/models/user. When CHANNEL_FIXTURE_MODE=enabled, accepts non-streaming channel/test-fixture chat and recognizes channel/free. The free pool is currently empty and returns no_free_route before reservation. Fixture completions make no provider call, settles a synthetic 1 micro-GBP charge, and returns a synthetic receipt. Do not use as production inference.","security":secured,"requestBody":json_request(&["model","messages"],json!({"model":{"type":"string"},"max_tokens":{"type":"integer","minimum":1,"maximum":256},"max_completion_tokens":{"type":"integer","minimum":1,"maximum":256},"messages":{"type":"array","items":{"type":"object"}},"stream":{"const":false}})),"responses":{"200":{"description":"Completion and receipt","content":api_json},"400":{"description":"Invalid fixture request"},"401":{"description":"Invalid client key"},"402":{"description":"Insufficient credit or key spend cap exceeded"},"403":{"description":"Client key required"},"502":{"description":"Provider failure. Inspect billing_status before retrying."},"503":{"description":"No free route is available, fixture is disabled, or a real provider adapter is unavailable"}}}},
+            "/v1/chat/completions":{"post":{"tags":["Fixture inference"],"summary":"Run direct text chat or the synthetic fixture","description":"Direct calls require CHANNEL_LIVE_PROVIDERS=enabled and a configured model from /v1/models/user. When CHANNEL_FIXTURE_MODE=enabled, accepts non-streaming channel/test-fixture chat and recognizes channel/free. The free pool is currently empty and returns no_free_route before reservation. Fixture completions make no provider call, settles a synthetic 1 micro-GBP charge, and returns a synthetic receipt. Do not use as production inference.","security":secured,"requestBody":json_request(&["model","messages"],json!({"model":{"type":"string"},"max_tokens":{"type":"integer","minimum":1,"maximum":256},"max_completion_tokens":{"type":"integer","minimum":1,"maximum":256},"messages":{"type":"array","items":{"type":"object"}},"stream":{"type":"boolean","description":"Direct OpenAI, Google and Anthropic routes only"},"stream_options":{"type":"object","additionalProperties":false,"properties":{"include_usage":{"type":"boolean"}}}})),"responses":{"200":{"description":"Completion and receipt","content":{"application/json":{"schema":{"type":"object"}},"text/event-stream":{"schema":{"type":"string"}}}},"400":{"description":"Invalid fixture request"},"401":{"description":"Invalid client key"},"402":{"description":"Insufficient credit or key spend cap exceeded"},"403":{"description":"Client key required"},"502":{"description":"Provider failure. Inspect billing_status before retrying."},"503":{"description":"No free route is available, fixture is disabled, or a real provider adapter is unavailable"}}}},
             "/v1/auto-topup":{"get":{"summary":"Read automatic top-up settings","security":workspace_secured,"responses":{"200":{"description":"Settings and card suffix"}}},"post":{"summary":"Set up, confirm, enable or disable automatic top-ups","security":workspace_secured,"responses":{"200":{"description":"Settings updated or setup token"},"409":{"description":"Payment or authorisation pending"}}}},
             "/v1/checkout":{"get":{"tags":["Preview"],"summary":"Read a checkout order status","description":"Verify the merchant reference, amount, currency and provider order before crediting the wallet once.","security":workspace_secured,"parameters":[{"name":"order","in":"query","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Verified merchant state"},"502":{"description":"Merchant verification failed"},"404":{"description":"Unknown workspace order"},"503":{"description":"Revolut adapter unavailable"}}},"post":{"tags":["Preview"],"summary":"Create a top-up checkout","description":"Create a hosted payment order. Credit is applied only after merchant confirmation.","security":workspace_secured,"requestBody":json_request(&["credit_pence"],json!({"credit_pence":{"type":"integer","minimum":2000,"maximum":100000}})),"responses":{"200":{"description":"Hosted checkout URL and order ID"},"502":{"description":"Payment service unavailable"},"400":{"description":"Invalid amount"},"401":{"description":"Invalid key"},"403":{"description":"Workspace management key required"},"503":{"description":"Revolut adapter unavailable; no order created"}}}},
             "/v1/tools":{"get":{"tags":["Discovery"],"summary":"List hosted fixture tools","security":[],"responses":{"200":{"description":"Hosted datetime tool","content":api_json},"405":{"description":"Use GET"}}}},
@@ -1419,7 +1422,7 @@ async fn model_discovery_route(
         routes = permitted;
     }
     if method == "GET" && !routes.is_empty() {
-        let models:Vec<_>=routes.iter().map(|r|if r.model==embeddings::MODEL{json!({"id":r.model,"object":"model","owned_by":r.provider,"endpoints":["/v1/embeddings"],"supported_parameters":["dimensions","encoding_format","provider"]})}else{json!({"id":r.model,"object":"model","owned_by":r.provider,"endpoints":["/v1/chat/completions"],"supported_parameters":["max_tokens","max_completion_tokens"]})}).collect();
+        let models:Vec<_>=routes.iter().map(|r|if r.model==embeddings::MODEL{json!({"id":r.model,"object":"model","owned_by":r.provider,"endpoints":["/v1/embeddings"],"supported_parameters":["dimensions","encoding_format","provider"]})}else{let mut parameters=vec!["max_tokens","max_completion_tokens"];if r.supports_stream(){parameters.extend(["stream","stream_options"])}json!({"id":r.model,"object":"model","owned_by":r.provider,"endpoints":["/v1/chat/completions","/v1/responses","/v1/messages"],"supported_parameters":parameters})}).collect();
         match path {
             "/v1/models" | "/v1/models/user" => route.body = json!({"object":"list","data":models}),
             "/v1/models/count" => route.body = json!({"data":{"count":models.len()}}),
@@ -2853,6 +2856,7 @@ async fn checkout_route(
 
 #[cfg(target_arch = "wasm32")]
 async fn fixture_chat(
+    ctx: &worker::Context,
     req: &mut worker::Request,
     env: &worker::Env,
     path: &str,
@@ -2889,16 +2893,19 @@ async fn fixture_chat(
 
     if matches!(path, "/v1/messages/preview" | "/v1/responses/preview") {
         return match compat::request(path.trim_end_matches("/preview"), &body) {
-            Ok(chat) => inference(req, env, path, chat).await,
+            Ok(chat) => inference(ctx, req, env, path, chat).await,
             Err(e) => exports::reply(400, json!({"error":e})).map(Some),
         };
     }
     if matches!(path, "/v1/messages" | "/v1/responses") {
         let limit = body["max_output_tokens"].as_u64();
         let mut response = match compat::request(path, &body) {
-            Ok(chat) => inference(req, env, path, chat).await?.unwrap(),
+            Ok(chat) => inference(ctx, req, env, path, chat).await?.unwrap(),
             Err(e) => Response::from_json(&json!({"error":e}))?.with_status(400),
         };
+        if response.headers().get("content-type")?.as_deref() == Some("text/event-stream") {
+            return Ok(Some(response));
+        }
         let status = response.status_code();
         let data = compat::reply(
             path,
@@ -2916,11 +2923,12 @@ async fn fixture_chat(
         out.headers_mut().set("Cache-Control", "no-store")?;
         return Ok(Some(out));
     }
-    inference(req, env, path, body).await
+    inference(ctx, req, env, path, body).await
 }
 
 #[cfg(target_arch = "wasm32")]
 async fn inference(
+    ctx: &worker::Context,
     req: &worker::Request,
     env: &worker::Env,
     path: &str,
@@ -3005,6 +3013,8 @@ async fn inference(
     }
     if direct {
         return live::chat(
+            ctx,
+            path,
             req,
             env,
             &db,
@@ -3810,7 +3820,7 @@ mod cloudflare {
         if let Some(response) = delegated_keys_route(&mut req, &env, url.path()).await? {
             return Ok(response);
         }
-        if let Some(response) = fixture_chat(&mut req, &env, url.path()).await? {
+        if let Some(response) = fixture_chat(&_ctx, &mut req, &env, url.path()).await? {
             return Ok(response);
         }
         let route = hosted_tools(&method, url.path()).or_else(|| {

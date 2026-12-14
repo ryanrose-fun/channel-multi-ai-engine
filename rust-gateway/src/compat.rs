@@ -53,7 +53,8 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
                 && (messages || k != "preset")
         })
     }) || b.get("store").is_some_and(|s| s != false)
-        || b.get("stream").is_some_and(|s| s != false)
+        || b.get("stream")
+            .is_some_and(|s| !s.is_boolean() || (messages && s != false))
     {
         return Err("Unsupported field or mode for this endpoint");
     }
@@ -113,7 +114,7 @@ pub fn request(path: &str, b: &Value) -> Result<Value, &'static str> {
         }
     }
     let mut out = json!({"messages":turns});
-    for k in ["model", "models", "provider", "plugins", "preset"] {
+    for k in ["model", "models", "provider", "plugins", "preset", "stream"] {
         if let Some(v) = b.get(k) {
             out[k] = v.clone()
         }
