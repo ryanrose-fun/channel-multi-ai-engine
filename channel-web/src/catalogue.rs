@@ -33,7 +33,7 @@ fn num(m: &Value, k: &str) -> Option<f64> {
         .or_else(|| string(m, k).parse().ok())
         .filter(|x| x.is_finite() && *x >= 0.)
 }
-fn modes<'a>(m: &'a Value, k: &str) -> impl Iterator<Item = &'a str> {
+pub(super) fn modes<'a>(m: &'a Value, k: &str) -> impl Iterator<Item = &'a str> {
     m[k].as_array()
         .into_iter()
         .flatten()
@@ -124,7 +124,7 @@ impl Filter {
 fn select(s: &str) -> HtmlSelectElement {
     get(s).unchecked_into()
 }
-fn formatter(locale: Option<&str>, opts: &str) -> js_sys::Function {
+pub(super) fn formatter(locale: Option<&str>, opts: &str) -> js_sys::Function {
     let locales = Array::new();
     if let Some(l) = locale {
         locales.push(&l.into());
@@ -135,7 +135,7 @@ fn formatter(locale: Option<&str>, opts: &str) -> js_sys::Function {
     )
     .format()
 }
-fn formatted(f: &js_sys::Function, n: f64) -> String {
+pub(super) fn formatted(f: &js_sys::Function, n: f64) -> String {
     f.call1(&JsValue::UNDEFINED, &n.into())
         .unwrap()
         .as_string()
@@ -261,7 +261,7 @@ fn draw(limit: usize) {
 fn reset(_: Event) {
     draw(60)
 }
-fn option(parent: &Element, v: &str, s: &str) {
+pub(super) fn option(parent: &Element, v: &str, s: &str) {
     let opt = el("option", s);
     attr(&opt, "value", v);
     append(parent, &[&opt])

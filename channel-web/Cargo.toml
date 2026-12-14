@@ -8,11 +8,12 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+futures-util = "0.3"
 js-sys = "0.3"
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 serde_json = "1"
-web-sys = {version="0.3",features=["Window","Document","Element","HtmlElement","Event","EventTarget","Node","NodeList","UrlSearchParams","Location","HtmlInputElement","HtmlDialogElement","DomTokenList","MediaQueryList","KeyboardEvent","Navigator","Clipboard","HtmlAnchorElement","HtmlSelectElement","Response"]}
+web-sys = {version="0.3",features=["Window","Document","Element","HtmlElement","Event","EventTarget","Node","NodeList","UrlSearchParams","Location","HtmlInputElement","HtmlDialogElement","DomTokenList","MediaQueryList","KeyboardEvent","Navigator","Clipboard","HtmlAnchorElement","HtmlSelectElement","Response","MessageEvent","HtmlIFrameElement","MouseEvent","DomRect","Url","HtmlTableCellElement"]}
 
 [build-dependencies]
 scraper = "0.24"

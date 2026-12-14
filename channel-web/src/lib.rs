@@ -477,10 +477,26 @@ fn setup_code() {
     }
 }
 mod catalogue;
+mod detail;
+mod navigation;
+mod plans;
 #[wasm_bindgen(start)]
 pub fn start() {
+    let site = doc().get_element_by_id("main-nav").is_some();
+    if site {
+        navigation::start();
+    }
+    if doc().query_selector(".plan-select").unwrap().is_some() {
+        return plans::start();
+    }
+    if doc().query_selector("main.detail").unwrap().is_some() {
+        return detail::start();
+    }
     if doc().get_element_by_id("facets").is_some() {
         return catalogue::start();
+    }
+    if site {
+        return;
     }
     setup_nav();
     setup_code()
