@@ -1,0 +1,7 @@
+Add the Channel API to this project.
+
+1. Read the Channel quickstart: https://example.com/docs/quickstart.
+2. Read CHANNEL_API_KEY from the server environment. If it is missing, ask me to create a client key under Keys at https://app.example.com/workspace and set it locally. Never log, commit or expose the key to the browser.
+3. Use an OpenAI-compatible client with the base URL https://app.example.com/v1, or send an authenticated POST to https://app.example.com/v1/chat/completions.
+4. Choose a callable model ID from https://app.example.com/v1/models, such as gpt-5.4-mini if listed. Send a user message and read the assistant reply.
+5. Add one working request end to end with error handling, and tell me how to run it.

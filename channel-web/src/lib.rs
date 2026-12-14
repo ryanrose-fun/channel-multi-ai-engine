@@ -478,8 +478,10 @@ fn setup_code() {
 }
 mod catalogue;
 mod detail;
+mod home;
 mod navigation;
 mod plans;
+mod rim;
 #[wasm_bindgen(start)]
 pub fn start() {
     let site = doc().get_element_by_id("main-nav").is_some();
@@ -494,6 +496,10 @@ pub fn start() {
     }
     if doc().get_element_by_id("facets").is_some() {
         return catalogue::start();
+    }
+    if doc().get_element_by_id("hero-phrase").is_some() {
+        home::start();
+        rim::start();
     }
     if site {
         return;
